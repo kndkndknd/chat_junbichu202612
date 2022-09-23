@@ -1162,7 +1162,7 @@ var shiftKeyMap = {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.simulate = exports.stopCmd = exports.recordReq = exports.chatReq = exports.click = exports.bass = exports.feedback = exports.whitenoise = exports.sinewave = exports.playAudioStream = exports.initAudioStream = exports.initAudio = exports.streamFlag = void 0;
+exports.metronome = exports.simulate = exports.stopCmd = exports.recordReq = exports.chatReq = exports.click = exports.bass = exports.feedback = exports.whitenoise = exports.sinewave = exports.playAudioStream = exports.initAudioStream = exports.initAudio = exports.streamFlag = void 0;
 var socket_io_client_1 = __webpack_require__(/*! socket.io-client */ "./node_modules/socket.io-client/build/cjs/index.js");
 var imageEvent_1 = __webpack_require__(/*! ./imageEvent */ "./src/client/imageEvent.ts");
 exports.streamFlag = {
@@ -1172,6 +1172,7 @@ exports.streamFlag = {
     simulate: false
 };
 var simsGain = 1;
+var metronomeIntervId;
 var cnvs = document.getElementById('cnvs');
 var ctx = cnvs.getContext('2d');
 var socket = (0, socket_io_client_1.io)();
@@ -1437,6 +1438,11 @@ var stopCmd = function (fade) {
     feedbackGain.gain.setTargetAtTime(0, currentTime, fade);
     noiseGain.gain.setTargetAtTime(0, currentTime, fade);
     oscGain.gain.setTargetAtTime(0, currentTime, fade);
+    simulateGain.gain.setTargetAtTime(0, currentTime, fade);
+    exports.streamFlag.simulate = false;
+    if (metronomeIntervId) {
+        clearInterval(metronomeIntervId);
+    }
 };
 exports.stopCmd = stopCmd;
 var simulate = function (gain) {
@@ -1450,6 +1456,38 @@ var simulate = function (gain) {
     }
 };
 exports.simulate = simulate;
+var metronome = function (flag, latency, gain) {
+    if (!metronomeIntervId) {
+        console.log('metronome init');
+        (0, imageEvent_1.textPrint)('METRONOME', ctx, cnvs);
+        metronomeIntervId = setInterval(function () {
+            console.log('metronome');
+            console.log(gain);
+            (0, exports.click)(gain);
+            (0, imageEvent_1.textPrint)('CLICK', ctx, cnvs);
+            setTimeout(function () {
+                (0, imageEvent_1.erasePrint)(ctx, cnvs);
+            }, 500);
+        }, latency);
+    }
+    else if (flag) {
+        (0, imageEvent_1.textPrint)('METRONOME', ctx, cnvs);
+        console.log('metronome change');
+        clearInterval(metronomeIntervId);
+        metronomeIntervId = setInterval(function () {
+            (0, exports.click)(gain);
+            (0, imageEvent_1.textPrint)('CLICK', ctx, cnvs);
+            setTimeout(function () {
+                (0, imageEvent_1.erasePrint)(ctx, cnvs);
+            }, 500);
+        }, latency);
+    }
+    else {
+        console.log('metronome stop');
+        clearInterval(metronomeIntervId);
+    }
+};
+exports.metronome = metronome;
 
 
 /***/ }),
