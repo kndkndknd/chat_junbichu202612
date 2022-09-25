@@ -736,17 +736,35 @@ module.exports = setup;
 
 /***/ }),
 
-/***/ "./src/client/imageEvent.ts":
-/*!**********************************!*\
-  !*** ./src/client/imageEvent.ts ***!
-  \**********************************/
+/***/ "./src/client/globalVariable.ts":
+/*!**************************************!*\
+  !*** ./src/client/globalVariable.ts ***!
+  \**************************************/
 /***/ ((__unused_webpack_module, exports) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.videoElement = exports.ctx = exports.cnvs = void 0;
+exports.cnvs = document.getElementById('cnvs');
+exports.ctx = exports.cnvs.getContext('2d');
+exports.videoElement = document.getElementById('video');
+
+
+/***/ }),
+
+/***/ "./src/client/imageEvent.ts":
+/*!**********************************!*\
+  !*** ./src/client/imageEvent.ts ***!
+  \**********************************/
+/***/ ((__unused_webpack_module, exports, __webpack_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.showImage = exports.renderStart = exports.toBase64 = exports.stopCinema = exports.playbackCinema = exports.initVideoStream = exports.initVideo = exports.canvasSizing = exports.erasePrint = exports.eraseText = exports.textPrint = void 0;
-var videoElement = document.getElementById('video');
+var globalVariable_1 = __webpack_require__(/*! ./globalVariable */ "./src/client/globalVariable.ts");
+//const videoElement = <HTMLVideoElement>document.getElementById('video');
 var cinemaElement = document.getElementById('cinema');
 var bckcnvsElement = document.getElementById('bckcnvs');
 var bckcnvsContext = bckcnvsElement.getContext('2d');
@@ -846,30 +864,30 @@ exports.stopCinema = stopCinema;
 function toBase64() {
     var canvasElement = document.createElement('canvas');
     var bufferContext = canvasElement.getContext('2d');
-    canvasElement.width = videoElement.videoWidth;
-    canvasElement.height = videoElement.videoHeight;
+    canvasElement.width = globalVariable_1.videoElement.videoWidth;
+    canvasElement.height = globalVariable_1.videoElement.videoHeight;
     if (bufferContext) {
-        bufferContext.drawImage(videoElement, 0, 0);
+        bufferContext.drawImage(globalVariable_1.videoElement, 0, 0);
     }
     var returnURL = canvasElement.toDataURL("image/jpeg");
     return returnURL;
 }
 exports.toBase64 = toBase64;
 function renderStart() {
-    console.log(videoElement);
+    console.log(globalVariable_1.videoElement);
     var canvasElement = document.createElement('canvas');
     var bufferContext = canvasElement.getContext('2d');
     var render = function () {
         requestAnimationFrame(render);
-        var width = videoElement.videoWidth;
-        var height = videoElement.videoHeight;
+        var width = globalVariable_1.videoElement.videoWidth;
+        var height = globalVariable_1.videoElement.videoHeight;
         if (width == 0 || height == 0) {
             return;
         }
         canvasElement.width = width;
         canvasElement.height = height;
         if (bufferContext) {
-            bufferContext.drawImage(videoElement, 0, 0);
+            bufferContext.drawImage(globalVariable_1.videoElement, 0, 0);
         }
     };
     render();
@@ -1165,6 +1183,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.simulate = exports.stopCmd = exports.recordReq = exports.chatReq = exports.click = exports.bass = exports.feedback = exports.whitenoise = exports.sinewave = exports.playAudioStream = exports.initAudioStream = exports.initAudio = exports.streamFlag = void 0;
 var socket_io_client_1 = __webpack_require__(/*! socket.io-client */ "./node_modules/socket.io-client/build/cjs/index.js");
 var imageEvent_1 = __webpack_require__(/*! ./imageEvent */ "./src/client/imageEvent.ts");
+var globalVariable_1 = __webpack_require__(/*! ./globalVariable */ "./src/client/globalVariable.ts");
 exports.streamFlag = {
     chat: false,
     record: false,
@@ -1172,8 +1191,8 @@ exports.streamFlag = {
     simulate: false
 };
 var simsGain = 1;
-var cnvs = document.getElementById('cnvs');
-var ctx = cnvs.getContext('2d');
+// const cnvs = <HTMLCanvasElement> document.getElementById('cnvs');
+// const ctx  = <CanvasRenderingContext2D>cnvs.getContext('2d');
 var socket = (0, socket_io_client_1.io)();
 var audioContext;
 var masterGain;
@@ -1330,8 +1349,8 @@ var onAudioProcess = function (e) {
         var currentTime = audioContext.currentTime;
         simulateGain.gain.setTargetAtTime(freq.val, currentTime, 0.1);
         simulateOsc.frequency.setTargetAtTime(freq.freq, currentTime, 0.1);
-        (0, imageEvent_1.erasePrint)(ctx, cnvs);
-        (0, imageEvent_1.textPrint)(String(freq.freq) + "Hz", ctx, cnvs);
+        (0, imageEvent_1.erasePrint)(globalVariable_1.ctx, globalVariable_1.cnvs);
+        (0, imageEvent_1.textPrint)(String(freq.freq) + "Hz", globalVariable_1.ctx, globalVariable_1.cnvs);
     }
 };
 var playAudioStream = function (bufferArray, sampleRate, glitch, bufferSize) {
@@ -1358,6 +1377,14 @@ var playAudioStream = function (bufferArray, sampleRate, glitch, bufferSize) {
         audio_buf.copyToChannel(audioData, 0);
         audio_src.buffer = audio_buf;
         audio_src.connect(chatGain);
+    }
+    else {
+        console.log('glitched');
+        var audio_buf = audioContext.createBuffer(1, bufferSize, convolver.context.sampleRate);
+        audio_buf.copyToChannel(audioData, 0);
+        audio_src.buffer = audio_buf;
+        convolver.buffer = audio_buf;
+        audio_src.connect(convolver);
     }
     audio_src.start(0);
 };
