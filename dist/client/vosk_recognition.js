@@ -762,7 +762,7 @@ exports.videoElement = document.getElementById('video');
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.showImage = exports.renderStart = exports.toBase64 = exports.stopCinema = exports.playbackCinema = exports.initVideoStream = exports.initVideo = exports.canvasSizing = exports.erasePrint = exports.eraseText = exports.textPrint = void 0;
+exports.showImage = exports.renderStart = exports.toBase64 = exports.initVideoStream = exports.initVideo = exports.canvasSizing = exports.erasePrint = exports.eraseText = exports.textPrint = void 0;
 var globalVariable_1 = __webpack_require__(/*! ./globalVariable */ "./src/client/globalVariable.ts");
 //const videoElement = <HTMLVideoElement>document.getElementById('video');
 var cinemaElement = document.getElementById('cinema');
@@ -813,6 +813,7 @@ function initVideoStream(stream, videoElement) {
         requestAnimationFrame(render);
         var width = videoElement.videoWidth;
         var height = videoElement.videoHeight;
+        console.log(width);
         if (width == 0 || height == 0) {
             return;
         }
@@ -825,42 +826,6 @@ function initVideoStream(stream, videoElement) {
     render();
 }
 exports.initVideoStream = initVideoStream;
-function playbackCinema() {
-    cinemaElement.play();
-    console.log(cinemaElement.width);
-    console.log(cinemaElement.offsetHeight);
-    console.log(window.innerHeight);
-    var aspect = cinemaElement.width / cinemaElement.height;
-    var hght = window.innerHeight;
-    var wdth = hght * aspect;
-    if (aspect > (window.innerWidth / window.innerHeight)) {
-        hght = wdth / aspect;
-        wdth = window.innerWidth;
-    }
-    var x = window.innerWidth / 2 - (wdth / 2);
-    var y = 0;
-    bckcnvsElement.setAttribute("height", window.innerHeight + "px");
-    bckcnvsElement.setAttribute("width", window.innerWidth + "px");
-    /*  const width = cinemaElement.videoWidth;
-      const height = cinemaElement.videoHeight;
-      console.log(width)
-      console.log(height)
-      if(width == 0 || height ==0) {return;}
-      cnvsElement.width = width;
-      cnvsElement.height = height;
-    */
-    var render = function () {
-        requestAnimationFrame(render);
-        bckcnvsContext.drawImage(cinemaElement, 600, 200);
-    };
-    render();
-}
-exports.playbackCinema = playbackCinema;
-function stopCinema() {
-    cinemaElement.pause();
-    erasePrint(bckcnvsContext, bckcnvsElement);
-}
-exports.stopCinema = stopCinema;
 function toBase64() {
     var canvasElement = document.createElement('canvas');
     var bufferContext = canvasElement.getContext('2d');
@@ -1217,6 +1182,7 @@ var simulateGain;
 var simFilter;
 var analyser;
 var initAudio = function () {
+    console.log('debug1');
     audioContext = new AudioContext();
     masterGain = audioContext.createGain();
     masterGain.gain.setValueAtTime(1, 0);
@@ -1293,6 +1259,7 @@ var initAudio = function () {
 };
 exports.initAudio = initAudio;
 var initAudioStream = function (stream) {
+    console.log('debug2');
     var mediastreamsource;
     mediastreamsource = audioContext.createMediaStreamSource(stream);
     mediastreamsource.connect(javascriptnode);
@@ -1390,6 +1357,7 @@ var playAudioStream = function (bufferArray, sampleRate, glitch, bufferSize) {
 };
 exports.playAudioStream = playAudioStream;
 var sinewave = function (flag, frequency, fade, portament, gain) {
+    console.log('debug3');
     var currentTime = audioContext.currentTime;
     console.log('debug');
     osc.frequency.setTargetAtTime(frequency, currentTime, portament);
