@@ -1,7 +1,7 @@
 import SocketIO from "socket.io";
-import { cmdStateType } from "../types/global.js";
-import { receiveEnter } from "./receiveEnter.js";
-import { stopEmit } from "./stopEmit.js";
+import { cmdStateType } from "../types/global";
+import { receiveEnter } from "./receiveEnter";
+import { stopEmit } from "./stopEmit";
 
 export const timerCmd = (
   io: SocketIO.Server,
