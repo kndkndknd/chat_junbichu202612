@@ -10,13 +10,7 @@ import {
   timelapseState,
   quantizeState,
   streamChunk,
-  contextState,
-  oscState,
-  gainState,
-  convolverState,
-  scriptProcessorState,
-  otherNodeState,
-  webRtcState,
+  voiceState,
 } from "./state";
 
 import {
@@ -65,6 +59,8 @@ let clockModeId: number = 0;
 const clientMode = "client";
 
 let clockBase = 0;
+
+voiceState.speechSynthesis = new SpeechSynthesisUtterance();
 
 let stringsClient = "";
 
@@ -255,7 +251,30 @@ socketState.socket.on(
 socketState.socket.on(
   "voiceFromServer",
   (data: { text: string; lang: string }) => {
-    speechVoice(data);
+    console.log("debug");
+    const uttr = new SpeechSynthesisUtterance();
+    uttr.lang = data.lang;
+    uttr.text = data.text;
+    // 英語に対応しているvoiceを設定
+    speechSynthesis.onvoiceschanged = () => {
+      const voices = speechSynthesis.getVoices();
+      for (let i = 0; i < voices.length; i++) {
+        console.log(voices[i]);
+        if (voices[i].lang === "en-US") {
+          console.log("hit");
+          console.log(voices[i]);
+          uttr.voice = voices[i];
+        }
+      }
+    };
+
+    speechSynthesis.speak(uttr);
+    // voiceState.lang = data.lang;
+    // voiceState.speechSynthesis.text = data.text;
+    // voiceState.speechSynthesis.lang = data.lang;
+    // if (voiceState.flag && voiceState.speechSynthesis.text.length > 0) {
+    //   speechVoice(voiceState.speechSynthesis);
+    // }
   }
 );
 
@@ -330,33 +349,6 @@ socketState.socket.on("bpmFromServer", (data: { bpm: number; bar: number }) => {
   }
 });
 
-// WebRTC
-const localVideo = <HTMLVideoElement>document.getElementById("local");
-const remoteVideo = <HTMLVideoElement>document.getElementById("remote");
-
-socketState.socket.on("rtcConnectionFromServer", async (data) => {
-  console.log("rtcConnectionFromServer");
-  if (data.type === "offer") {
-    console.log("offer");
-    await webRtcState.peerConnection?.setRemoteDescription(data);
-    const answer = await webRtcState.peerConnection?.createAnswer();
-    if (answer) {
-      await webRtcState.peerConnection?.setLocalDescription(answer);
-      socketState.socket.emit(
-        "rtcConnectionFromClient",
-        JSON.stringify(webRtcState.peerConnection?.localDescription)
-      );
-      console.log("send answer");
-    }
-  } else if (data.type === "answer") {
-    console.log("reseive answer and set remote description");
-    await webRtcState.peerConnection?.setRemoteDescription(data);
-  } else if (data.type === "candidate") {
-    console.log("add candidate");
-    await webRtcState.peerConnection?.addIceCandidate(data.candidate);
-  }
-});
-
 /*
 socketState.socket.on("clockModeFromServer", (data: { clockMode: boolean }) => {
   console.log(data);
@@ -379,18 +371,6 @@ socketState.socket.on("bufferFromServer", (data) => {
   // videoElement.src = url;
   videoPlayer.src = url;
   textPrint("buffer");
-});
-
-socketState.socket.on("webRtcOfferReqFromServer", async () => {
-  console.log("webRtcOfferReqFromServer");
-  const offer = await webRtcState.peerConnection?.createOffer();
-  if (offer) {
-    await webRtcState.peerConnection?.setLocalDescription(offer);
-    console.log("offer: ", offer);
-    socketState.socket.emit("rtcConnectionFromClient", offer);
-  } else {
-    console.error("Failed to create offer");
-  }
 });
 
 // disconnect時、1秒後再接続
@@ -474,40 +454,8 @@ export const initialize = async () => {
       height: window.innerHeight,
     });
 
-    // Initialize RTPPeerConnection
-    webRtcState.peerConnection = new RTCPeerConnection();
-    webRtcState.peerConnection.onicecandidate = (event) => {
-      if (event.candidate) {
-        socketState.socket.emit(
-          "rtcConnectionFromClient",
-          JSON.stringify({
-            type: "candidate",
-            candidate: event.candidate,
-          })
-        );
-      }
-    };
-    if (localVideo.srcObject === null) {
-      localVideo.srcObject = stream;
-    }
-    stream.getTracks().forEach((track) => {
-      console.log(track);
-      webRtcState.peerConnection?.addTrack(track, stream);
-    });
-
     await setTimeout(() => {
       erasePrint();
-      webRtcState.peerConnection.ontrack = (event) => {
-        console.log("ontrack");
-        if (
-          remoteVideo.srcObject === null &&
-          webRtcState.isConnected &&
-          event.streams !== null &&
-          event.streams.length > 0
-        ) {
-          remoteVideo.srcObject = event.streams[0];
-        }
-      };
     }, 500);
   } else {
     textPrint("not support navigator.mediaDevices.getUserMedia");
