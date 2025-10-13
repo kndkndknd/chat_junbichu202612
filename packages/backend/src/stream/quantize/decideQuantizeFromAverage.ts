@@ -55,8 +55,8 @@ export const decideQuantizeFromAverage = (
   const quantizeFlag =
     argParams === undefined || argParams.flag === undefined
       ? sumQuantizeFlag > denominator / 2
-        ? true
-        : false
+        ? false
+        : true
       : argParams.flag;
 
   for (const client in argBpmClientObj) {
