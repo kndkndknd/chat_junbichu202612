@@ -36,7 +36,7 @@
 
 ### 顔認識シナリオによる一時的な有効化
 
-`receiveFaceDetectResult` は `surprised` の顔認識時に、CHAT と PLAYBACK の `randomrate` を検出停止（2回連続失敗または通知途絶の5秒後）まで有効化します。
+`receiveFaceDetectResult` は `surprised` の顔認識時に、CHAT と PLAYBACK の `randomrate` をアクティブ端末の検出停止（2回連続失敗または通知途絶の5秒後）まで有効化します。停止待ち中に別端末へシナリオを交代しても、所有権は最終停止まで維持します。
 
 - 対象は `CHAT` / `PLAYBACK`。`TIMELAPSE` / `EMPTY` は変更しません。
 - 事前に `randomrate.CHAT` / `randomrate.PLAYBACK` が true のストリームは変更せず、停止時も解除しません。

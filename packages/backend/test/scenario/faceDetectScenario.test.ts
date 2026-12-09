@@ -46,6 +46,7 @@ import { receiveFaceDetectResult } from "../../src/scenario/faceDetectScenario";
 
 const STOP_DELAY_MS = 5_000;
 const SILENCE_TIMEOUT_MS = 10_000;
+const START_CHAT_DELAY_MS = 3_000;
 
 const succeed = (expression = "neutral", detectedClientId = "c1") =>
   receiveFaceDetectResult({ detected: true, expression, detectedClientId });
@@ -360,7 +361,7 @@ describe("faceDetectScenario", () => {
     expect(mocks.recordEmit).toHaveBeenCalledTimes(1);
   });
 
-  it("2回連続失敗した時点から5秒後に停止する", async () => {
+  it("アクティブ端末が2回連続失敗した時点から5秒後に停止する", async () => {
     await succeed("neutral", "c1");
 
     await fail("c1");
@@ -375,7 +376,7 @@ describe("faceDetectScenario", () => {
     expect(mocks.execStop).toHaveBeenLastCalledWith("all");
   });
 
-  it("5秒待機中に再検出しても停止動作は必ず実行する", async () => {
+  it("5秒待機中でも同一端末の再検出では停止をキャンセルしない", async () => {
     await succeed("neutral", "c1");
     await failTwice("c1");
 
@@ -395,7 +396,176 @@ describe("faceDetectScenario", () => {
     expect(mocks.execStop).toHaveBeenCalledTimes(1);
   });
 
-  it("このシナリオで検出していない端末の失敗通知は無視する", async () => {
+  it("停止待ち中に別端末が検出すると、その端末で初回処理をやり直して停止をキャンセルする", async () => {
+    await succeed("neutral", "c1");
+    expect(mocks.recordEmit).toHaveBeenCalledTimes(1);
+
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("happy", "c2");
+
+    // 停止はキャンセルされ、c2 で録画・WebRTC・CHAT がやり直される。
+    expect(mocks.execStop).not.toHaveBeenCalled();
+    expect(mocks.recordEmit).toHaveBeenCalledTimes(2);
+    expect(mocks.recordEmit).toHaveBeenLastCalledWith("c2", false);
+    expect(mocks.startWebRtcCall).toHaveBeenCalledWith("c2", "faceDetect");
+    expect(mocks.endWebRtcCallIfOrigin).toHaveBeenCalledWith(
+      "faceDetect",
+      "takeover",
+    );
+    expect(mocks.chatReqEmit).toHaveBeenLastCalledWith("c2");
+    expect(mocks.streamState.target.CHAT).toEqual(["c1", "c2"]);
+    expect(mocks.currentState.stream.CHAT).toBe(true);
+
+    // 交代後は c2 がアクティブ。5秒経過しても停止しない。
+    vi.advanceTimersByTime(STOP_DELAY_MS - 1);
+    expect(mocks.execStop).not.toHaveBeenCalled();
+
+    // c2 が2回失敗すると、そこから5秒で停止する。
+    await failTwice("c2");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.execStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("交代後は旧端末の失敗通知では停止せず、新アクティブ端末の失敗で停止する", async () => {
+    await succeed("neutral", "c1");
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c2");
+    expect(mocks.execStop).not.toHaveBeenCalled();
+
+    // 旧アクティブ端末 c1 の失敗は無視される。
+    await failTwice("c1");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.execStop).not.toHaveBeenCalled();
+
+    // 新アクティブ端末 c2 の失敗で停止する。
+    await failTwice("c2");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.execStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("停止待ち中の交代を繰り返せる", async () => {
+    await succeed("neutral", "c1");
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c2");
+    expect(mocks.recordEmit).toHaveBeenCalledTimes(2);
+
+    await failTwice("c2");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c1");
+    expect(mocks.recordEmit).toHaveBeenCalledTimes(3);
+    expect(mocks.execStop).not.toHaveBeenCalled();
+
+    // 最後はアクティブ端末 c1 の失敗で停止する。
+    await failTwice("c1");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.execStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("実行中は非アクティブ端末の成功を ignored として扱う", async () => {
+    await succeed("neutral", "c1");
+
+    await expect(succeed("neutral", "c2")).resolves.toBe("ignored");
+    expect(mocks.recordEmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("停止待ち中の別端末の成功は started を返す（カウンタ加算対象）", async () => {
+    await succeed("neutral", "c1");
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await expect(succeed("neutral", "c2")).resolves.toBe("started");
+  });
+
+  it("交代時は faceDetect 由来の通話を終了し、新端末が happy でなければ再開しない", async () => {
+    await succeed("happy", "c1");
+    expect(mocks.startWebRtcCall).toHaveBeenCalledTimes(1);
+
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c2");
+
+    expect(mocks.endWebRtcCallIfOrigin).toHaveBeenCalledWith(
+      "faceDetect",
+      "takeover",
+    );
+    expect(mocks.startWebRtcCall).toHaveBeenCalledTimes(1);
+    expect(mocks.recordEmit).toHaveBeenLastCalledWith("c2", false);
+  });
+
+  it("停止待ち中に別端末が検出しても、CHAT の宛先は全端末のまま維持する", async () => {
+    await succeed("neutral", "c1");
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c2");
+
+    expect(mocks.streamState.target.CHAT).toEqual(["c1", "c2"]);
+
+    // 旧端末の3秒後コールバックで新端末だけに狭めない。
+    vi.advanceTimersByTime(START_CHAT_DELAY_MS);
+    expect(mocks.streamState.target.CHAT).toEqual(["c1", "c2"]);
+  });
+
+  it("交代しても surprised の randomrate 所有権を維持し、停止時に解除する", async () => {
+    await succeed("surprised", "c1");
+
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("neutral", "c2");
+    expect(mocks.sampleRateState.randomrate.CHAT).toBe(true);
+    expect(mocks.sampleRateState.randomrate.PLAYBACK).toBe(true);
+    expect(mocks.faceDetectRandomRateState.CHAT).toBe(true);
+    expect(mocks.faceDetectRandomRateState.PLAYBACK).toBe(true);
+
+    await failTwice("c2");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+
+    expect(mocks.sampleRateState.randomrate.CHAT).toBe(false);
+    expect(mocks.sampleRateState.randomrate.PLAYBACK).toBe(false);
+    expect(mocks.faceDetectRandomRateState.CHAT).toBe(false);
+    expect(mocks.faceDetectRandomRateState.PLAYBACK).toBe(false);
+  });
+
+  it("交代しても負の表情の GLITCH.CHAT 所有権を維持し、停止時に解除する", async () => {
+    await succeed("sad", "c1");
+    expect(mocks.glitchState.glitch.CHAT).toBe(true);
+
+    await failTwice("c1");
+    vi.advanceTimersByTime(1000);
+
+    await succeed("angry", "c2");
+    expect(mocks.glitchState.glitch.CHAT).toBe(true);
+
+    await failTwice("c2");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+
+    expect(mocks.glitchState.glitch.CHAT).toBe(false);
+  });
+
+  it("通知途絶で停止待ちに入った後も、別端末の検出で交代できる", async () => {
+    await succeed("neutral", "c1");
+
+    vi.advanceTimersByTime(SILENCE_TIMEOUT_MS);
+    expect(mocks.execStop).not.toHaveBeenCalled();
+
+    await succeed("neutral", "c2");
+    expect(mocks.execStop).not.toHaveBeenCalled();
+    expect(mocks.recordEmit).toHaveBeenLastCalledWith("c2", false);
+
+    vi.advanceTimersByTime(STOP_DELAY_MS - 1);
+    expect(mocks.execStop).not.toHaveBeenCalled();
+  });
+
+  it("アクティブ端末以外の失敗通知は無視する", async () => {
     await succeed("neutral", "c1");
 
     await failTwice("c2");

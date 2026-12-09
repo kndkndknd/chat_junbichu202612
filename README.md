@@ -95,7 +95,7 @@ pnpm install
 - `ArrowUp` / `ArrowDown`: 入力履歴の参照。
 - `ArrowLeft` / `Backspace`: 1 文字削除。`Tab` / `ArrowRight`: 入力を消去。
 - `Escape`: 全停止（STOP 相当）。WebRTC 通話も終了する。GAIN UI表示中はUIも閉じる。
-- 通話は `WEBRTC` の再入力、`STOP`、顔認識の検出停止（2回連続失敗の5秒後）などで終了します。
+- 通話は `WEBRTC` の再入力、`STOP`、顔認識のアクティブ端末の検出停止（2回連続失敗の5秒後）、停止待ち中の別端末への交代などで終了します。
 - `\`: BASS のトグル（`nosound` 以外）。
 - `GAIN` + Enter: ゲイン UI の表示切替。入力文字列はクリアされます。`MASTER` / `SINEWAVE` / `FEEDBACK` / `WHITENOISE` / `BASS` / `CHAT` / `GLITCH` / `SIMULATE` / `METRONOME` は発音中の音量へ即時反映され、`CLICK` は次回のクリック発音時に反映されます。詳細は [gainController.md](./document/gainController.md) を参照してください。
 - 入力が空の状態でスペース: タップで BPM を計測（メトロノーム）。
@@ -238,9 +238,9 @@ pnpm install
 
 ## 自動化・シナリオ
 
-- `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`replay` はコマンドログの再生、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT 有効化（停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT 解除。検出ループごとの成功／失敗通知を受け取り、2回連続失敗（または通知途絶）から5秒後に全停止する。
+- `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`replay` はコマンドログの再生、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT 有効化（停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT 解除。検出ループごとの成功／失敗通知を受け取り、アクティブ端末の2回連続失敗（または通知途絶）から5秒後に全停止する。停止待ち中に別端末が検出した場合は、その端末で初回処理をやり直して停止をキャンセルする（交代）。
 - `src/nightMode/`: 19:00〜翌11:00（月曜を除く）に自動でナイトモードを ON/OFF。顔認識は既定 ON だが、ナイトモード中は強制 OFF（`FACEDETECT` でも ON 不可）にし、シナリオを停止する（タイムラプスは常時記録しない）。全端末を暗転・消音する。`POST /api/nightmode` と `NIGHTMODE` / `MORNINGMODE` コマンドでも手動切替できる。詳細は [nightMode.md](./document/nightMode.md)。
-- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` は自動応答、`WEBRTC` コマンドは answerer の承諾後に通話を開始する。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来は検出停止の5秒後、コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
+- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` は自動応答、`WEBRTC` コマンドは answerer の承諾後に通話を開始する。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の5秒後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
 - `src/schedule/`: `HH:MM(:SS)` 指定やログ JSON からの予約実行。
 - `src/rotate/`: M5Stack の relay HTTP API（rotation / vibration）制御。
 - `src/arduinoAccess/`: Arduino の HTTP API（test / relay / cramp / oneshot）制御。

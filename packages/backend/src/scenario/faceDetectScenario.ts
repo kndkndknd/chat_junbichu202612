@@ -36,8 +36,9 @@ export type FaceDetectResult = {
 export type FaceDetectScenarioStatus = "started" | "continued" | "ignored";
 
 let scenarioActive = false;
-// 停止判定後、5秒後の停止を待っている状態。この間の再検出では停止を
-// キャンセルしない（停止動作は必ず実行する）。
+// 停止判定後、5秒後の停止を待っている状態。この間、アクティブ端末の
+// 再検出では停止をキャンセルしない。アクティブ端末以外の検出は、その端末へ
+// シナリオを交代して停止をキャンセルする。
 let stopPending = false;
 let stopTimer: ReturnType<typeof setTimeout> | null = null;
 let silenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -51,8 +52,9 @@ const releaseRandomRate = {
 };
 // 遅延実行する startChat などが、停止後の新しいシナリオへ影響しないための世代番号。
 let scenarioGeneration = 0;
-// 現在のシナリオ中に一度でも顔を検出した端末。未検出端末の失敗通知は無視する。
-const participatingClients = new Set<string>();
+// 現在のシナリオを進行している端末。失敗判定と交代判定の基準になる。
+// シナリオ開始時と、停止待ち中の交代時に更新する。
+let activeClientId: string | undefined;
 
 const clearTimer = (timer: ReturnType<typeof setTimeout> | null): null => {
   if (timer !== null) clearTimeout(timer);
@@ -60,19 +62,27 @@ const clearTimer = (timer: ReturnType<typeof setTimeout> | null): null => {
 };
 
 // CHAT を開始する。検出端末があればその端末へ、なければ全体へ要求する。
+// keepTarget は停止待ち中の交代用。既に全端末へ広がっている CHAT の宛先を
+// 新端末だけに狭めず、そのまま全端末へ送り続ける。
 const startChat = (
   detectedClientId: string | undefined,
   generation: number,
+  keepTarget = false,
 ): void => {
-  streamState.target.CHAT = detectedClientId
-    ? [detectedClientId]
-    : streamState.target.CHAT;
+  if (keepTarget) {
+    streamState.target.CHAT = Object.keys(clientState.client);
+  } else {
+    streamState.target.CHAT = detectedClientId
+      ? [detectedClientId]
+      : streamState.target.CHAT;
+  }
   currentState.stream.CHAT = true;
   if (detectedClientId !== undefined && detectedClientId !== null) {
     chatReqEmit(detectedClientId);
   } else {
     chatReqEmit();
   }
+  if (keepTarget) return;
   setTimeout(() => {
     // 停止済み、停止待ち、または次のシナリオが始まっていたら何もしない。
     if (generation !== scenarioGeneration || stopPending) return;
@@ -100,7 +110,7 @@ const stopScenario = (): void => {
     scenarioActive = false;
     stopPending = false;
     consecutiveMisses = 0;
-    participatingClients.clear();
+    activeClientId = undefined;
     releaseGlitchChat = false;
     for (const stream of RANDOM_RATE_STREAMS) {
       releaseRandomRate[stream] = false;
@@ -134,15 +144,27 @@ const armSilenceTimer = (): void => {
 
 const handleMiss = (clientId: string | undefined): void => {
   if (!scenarioActive || stopPending) return;
-  // このシナリオで一度も顔を検出していない端末の失敗は無視する。
-  if (clientId !== undefined && !participatingClients.has(clientId)) return;
+  // アクティブ端末以外の失敗は、このシナリオの継続判定に影響させない。
+  // clientId が無い通知は後方互換のためアクティブ端末の失敗として扱う。
+  if (clientId !== undefined && clientId !== activeClientId) return;
   consecutiveMisses++;
   if (consecutiveMisses >= CONSECUTIVE_MISS_LIMIT) {
     beginStopCountdown(`${CONSECUTIVE_MISS_LIMIT} consecutive misses`);
   }
 };
 
-// 顔認識成立時の処理。
+// CHAT / PLAYBACK の randomrate は事前に無効な場合だけ有効化し、
+// ストリームごとに所有権マーカーを立てる。既に有効な場合は解除しない。
+const enableRandomRate = (): void => {
+  for (const stream of RANDOM_RATE_STREAMS) {
+    if (sampleRateState.randomrate[stream]) continue;
+    faceDetectRandomRateState[stream] = true;
+    sampleRateState.randomrate[stream] = true;
+    releaseRandomRate[stream] = true;
+  }
+};
+
+// 顔認識成立時の共通処理。
 // 1. 検出端末への30チャンク録画リクエスト
 // 2. expression の分岐
 //    - neutral / surprised は CHAT と PLAYBACK を開始
@@ -152,51 +174,17 @@ const handleMiss = (clientId: string | undefined): void => {
 //      （GLITCH.CHAT はこのシナリオが有効化した場合だけ解除）
 //    - happy は WebRTC 通話と CHAT を同時に開始
 //    - neutral / surprised / happy は既存の GLITCH.CHAT を解除
-// 3. 以降は検出結果を受け取り、2回連続で失敗した時点から5秒後に
-//    全停止・WebRTC 通話終了・GLITCH/randomrate 解除を行う。
-const startScenario = async (
-  expression?: FaceExpression,
-  detectedClientId?: string,
+// keepChatTarget は停止待ち中の交代時に true にする。
+const runScenarioSetup = async (
+  expression: FaceExpression | undefined,
+  detectedClientId: string | undefined,
+  generation: number,
+  keepChatTarget: boolean,
 ): Promise<void> => {
-  scenarioActive = true;
-  stopPending = false;
-  consecutiveMisses = 0;
-  releaseGlitchChat = false;
-  for (const stream of RANDOM_RATE_STREAMS) {
-    releaseRandomRate[stream] = false;
-  }
-  participatingClients.clear();
-  if (detectedClientId !== undefined && detectedClientId !== null) {
-    participatingClients.add(detectedClientId);
-  }
-  const generation = ++scenarioGeneration;
-
-  // 通知が途絶えた場合に備え、セットアップの成否に依存させずタイマーを設置する。
-  armSilenceTimer();
-
-  // CHAT / PLAYBACK の randomrate は事前に無効な場合だけ有効化し、
-  // ストリームごとに所有権マーカーを立てる。既に有効な場合は解除しない。
-  const enableRandomRate = (): void => {
-    for (const stream of RANDOM_RATE_STREAMS) {
-      if (sampleRateState.randomrate[stream]) continue;
-      faceDetectRandomRateState[stream] = true;
-      sampleRateState.randomrate[stream] = true;
-      releaseRandomRate[stream] = true;
-    }
-  };
-
-  // 認識時はストリームを停止しない。停止は検出が途切れた後の停止動作で行う。
-
   // 顔認識した端末に30チャンク分の録画リクエストを送る。
   recordEmit(detectedClientId, false);
 
   // 表情ごとに分岐する。
-  // neutral / surprised と sad / angry / fearful / disgusted は CHAT と PLAYBACK を開始する。
-  // surprised は CHAT / PLAYBACK の randomrate も有効化し、
-  // 負の4表情は GLITCH.CHAT も有効化する。
-  // happy は WebRTC 通話と CHAT を同時に開始する。
-  // neutral / surprised / happy は既存の GLITCH.CHAT を解除する。
-  // （録画と停止判定は expression によらず実行する）。
   switch (expression) {
     case "neutral":
     case "surprised": {
@@ -208,7 +196,7 @@ const startScenario = async (
         glitchState.glitch.CHAT = false;
       }
 
-      startChat(detectedClientId, generation);
+      startChat(detectedClientId, generation, keepChatTarget);
       try {
         await execStreamPreparation("PLAYBACK", detectedClientId ?? "all");
       } catch (error) {
@@ -226,7 +214,7 @@ const startScenario = async (
         glitchState.glitch.CHAT = true;
         releaseGlitchChat = true;
       }
-      startChat(detectedClientId, generation);
+      startChat(detectedClientId, generation, keepChatTarget);
       try {
         await execStreamPreparation("PLAYBACK", detectedClientId ?? "all");
       } catch (error) {
@@ -243,7 +231,7 @@ const startScenario = async (
       // 検出端末とランダムなもう1台の間で通話を開始し、同時に CHAT も開始する。
       startWebRtcCall(detectedClientId, "faceDetect");
       if (generation !== scenarioGeneration || stopPending) return;
-      startChat(detectedClientId, generation);
+      startChat(detectedClientId, generation, keepChatTarget);
       break;
     }
     default:
@@ -251,12 +239,63 @@ const startScenario = async (
   }
 };
 
+// 顔認識成立時の処理。シナリオが無い状態から開始する。
+const startScenario = async (
+  expression?: FaceExpression,
+  detectedClientId?: string,
+): Promise<void> => {
+  scenarioActive = true;
+  stopPending = false;
+  consecutiveMisses = 0;
+  releaseGlitchChat = false;
+  for (const stream of RANDOM_RATE_STREAMS) {
+    releaseRandomRate[stream] = false;
+  }
+  activeClientId = detectedClientId;
+  const generation = ++scenarioGeneration;
+
+  // 通知が途絶えた場合に備え、セットアップの成否に依存させずタイマーを設置する。
+  armSilenceTimer();
+
+  // 認識時はストリームを停止しない。停止は検出が途切れた後の停止動作で行う。
+  await runScenarioSetup(expression, detectedClientId, generation, false);
+};
+
+// 停止待ち中にアクティブ端末以外が検出したときの交代処理。
+// 停止カウントダウンを解除し、新しい端末で初回処理をやり直す。
+// GLITCH.CHAT / randomrate の所有権は交代前の状態を引き継ぎ、最終停止時に解除する。
+const takeOverScenario = async (
+  expression: FaceExpression | undefined,
+  detectedClientId: string,
+): Promise<void> => {
+  stopPending = false;
+  stopTimer = clearTimer(stopTimer);
+  consecutiveMisses = 0;
+  activeClientId = detectedClientId;
+  const generation = ++scenarioGeneration;
+  armSilenceTimer();
+
+  // 顔認識から開始した通話だけを終了する。新しい表情が happy なら
+  // runScenarioSetup 内で新しい通話を開始する。
+  endWebRtcCallIfOrigin("faceDetect", "takeover");
+
+  // 既に CHAT が動いている場合、expression の有無にかかわらず
+  // 交代後も全端末へ送り続ける。
+  if (currentState.stream.CHAT) {
+    streamState.target.CHAT = Object.keys(clientState.client);
+  }
+
+  await runScenarioSetup(expression, detectedClientId, generation, true);
+};
+
 // 検出結果（成功・失敗の両方）を受け取るエントリポイント。
 // 成功:
 //   - シナリオが無ければ開始する。
-//   - 実行中なら連続失敗回数をリセットする（セットアップは再実行しない）。
+//   - 実行中でアクティブ端末なら連続失敗回数をリセットする（セットアップは再実行しない）。
+//   - 実行中でアクティブ端末以外なら何もしない。
+//   - 停止待ち中でアクティブ端末以外なら、その端末で初回処理をやり直して交代する。
 // 失敗:
-//   - 実行中のみ連続失敗回数を加算し、2回連続で停止判定に入る。
+//   - 実行中かつアクティブ端末の失敗だけを加算し、2回連続で停止判定に入る。
 export const receiveFaceDetectResult = async (
   result: FaceDetectResult,
 ): Promise<FaceDetectScenarioStatus> => {
@@ -265,19 +304,30 @@ export const receiveFaceDetectResult = async (
     return "ignored";
   }
 
-  // 停止待ちに入った後は、再検出があっても停止をキャンセルしない。
+  // 停止待ち中の再検出で延長できるのは、アクティブ端末以外だけ。
   if (stopPending) {
+    if (
+      result.detectedClientId !== undefined &&
+      result.detectedClientId !== activeClientId
+    ) {
+      await takeOverScenario(result.expression, result.detectedClientId);
+      return "started";
+    }
     return "ignored";
   }
 
   if (scenarioActive) {
-    consecutiveMisses = 0;
-    if (
+    if (activeClientId === undefined && result.detectedClientId !== undefined) {
+      // 端末ID無しで開始したシナリオを、最初にID付きで成功した端末が引き継ぐ。
+      activeClientId = result.detectedClientId;
+    } else if (
       result.detectedClientId !== undefined &&
-      result.detectedClientId !== null
+      result.detectedClientId !== activeClientId
     ) {
-      participatingClients.add(result.detectedClientId);
+      // アクティブ端末以外の成功は、失敗カウントやタイマーに影響させない。
+      return "ignored";
     }
+    consecutiveMisses = 0;
     armSilenceTimer();
     return "continued";
   }
