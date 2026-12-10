@@ -6,6 +6,9 @@ import {
 
 const mocks = vi.hoisted(() => {
   const handlers = new Map<string, (data: any) => void>();
+  const muteListeners: Array<() => void> = [];
+  const nightModeListeners: Array<() => void> = [];
+  const routed = { value: false };
   const socket = {
     on: vi.fn((event: string, handler: (data: any) => void) => {
       handlers.set(event, handler);
@@ -15,9 +18,25 @@ const mocks = vi.hoisted(() => {
   return {
     handlers,
     socket,
-    flagState: { mute: false },
+    flagState: { mute: false, nightMode: false },
     stream: { getTracks: () => [{ kind: "video" }] },
-    onMuteChange: vi.fn(),
+    onMuteChange: vi.fn((listener: () => void) => {
+      muteListeners.push(listener);
+    }),
+    onNightModeChange: vi.fn((listener: () => void) => {
+      nightModeListeners.push(listener);
+    }),
+    muteListeners,
+    nightModeListeners,
+    routed,
+    attachCallAudio: vi.fn(() => {
+      routed.value = true;
+      return true;
+    }),
+    detachCallAudio: vi.fn(() => {
+      routed.value = false;
+    }),
+    isCallAudioRouted: vi.fn(() => routed.value),
   };
 });
 
@@ -29,6 +48,16 @@ vi.mock("../../src/state", () => ({
 
 vi.mock("../../src/state/muteState", () => ({
   onMuteChange: mocks.onMuteChange,
+}));
+
+vi.mock("../../src/nightAudio", () => ({
+  onNightModeChange: mocks.onNightModeChange,
+}));
+
+vi.mock("../../src/webRTC/callAudio", () => ({
+  attachCallAudio: mocks.attachCallAudio,
+  detachCallAudio: mocks.detachCallAudio,
+  isCallAudioRouted: mocks.isCallAudioRouted,
 }));
 
 type CallClientModule = typeof import("../../src/webRTC/callClient");
@@ -77,9 +106,19 @@ describe("webRTC/callClient", () => {
     offerResolvers.length = 0;
     bodyChildren.length = 0;
     mocks.flagState.mute = false;
+    mocks.flagState.nightMode = false;
+    mocks.muteListeners.length = 0;
+    mocks.nightModeListeners.length = 0;
+    mocks.routed.value = false;
 
     class FakeMediaStream {
-      addTrack = vi.fn();
+      tracks: any[] = [];
+      addTrack = vi.fn((track: any) => {
+        this.tracks.push(track);
+      });
+      getAudioTracks = vi.fn(() =>
+        this.tracks.filter((track) => track.kind === "audio"),
+      );
     }
 
     class FakePeerConnection {
@@ -302,7 +341,50 @@ describe("webRTC/callClient", () => {
     warn.mockRestore();
   });
 
-  it("通話終了で映像をクリアする", () => {
+  it("audio track を WebAudio に接続し、映像要素をミュートする", () => {
+    triggerStart({ callId: "call-a", peerId: "peer-a", role: "answerer" });
+    const pcA = pcs[0];
+
+    pcA.ontrack?.({ track: { kind: "audio" } });
+
+    expect(mocks.attachCallAudio).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "audio" }),
+    );
+    expect(video.muted).toBe(true);
+  });
+
+  it("video track のみでは WebAudio に接続せず、映像音声を維持する", () => {
+    triggerStart({ callId: "call-a", peerId: "peer-a", role: "answerer" });
+    const pcA = pcs[0];
+
+    pcA.ontrack?.({ track: { kind: "video" } });
+
+    expect(mocks.attachCallAudio).not.toHaveBeenCalled();
+    expect(video.muted).toBe(false);
+  });
+
+  it("WebAudio 経由のときは MUTE / ナイトモード中も映像をミュートしたままにする", () => {
+    triggerStart({ callId: "call-a", peerId: "peer-a", role: "answerer" });
+    const pcA = pcs[0];
+
+    pcA.ontrack?.({ track: { kind: "audio" } });
+    expect(video.muted).toBe(true);
+
+    mocks.flagState.mute = true;
+    mocks.muteListeners[0]?.();
+    expect(video.muted).toBe(true);
+
+    mocks.flagState.mute = false;
+    mocks.flagState.nightMode = true;
+    mocks.nightModeListeners[0]?.();
+    expect(video.muted).toBe(true);
+
+    mocks.flagState.nightMode = false;
+    mocks.nightModeListeners[0]?.();
+    expect(video.muted).toBe(true);
+  });
+
+  it("通話終了で映像をクリアし、WebAudio の接続も解除する", () => {
     triggerStart({ callId: "call-a", peerId: "peer-a", role: "answerer" });
     const pcA = pcs[0];
 
@@ -316,6 +398,7 @@ describe("webRTC/callClient", () => {
 
     expect(video.srcObject).toBeNull();
     expect(video.classList.remove).toHaveBeenCalledWith("active");
+    expect(mocks.detachCallAudio).toHaveBeenCalled();
   });
 
   it("command 由来の answerer は承諾まで PC を作らず、承諾後に answer を送る", async () => {

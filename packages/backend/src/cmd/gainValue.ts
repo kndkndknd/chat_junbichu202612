@@ -14,6 +14,7 @@ export const GAIN_KEYS = [
   "CLICK",
   "BASS",
   "CHAT",
+  "WEBRTC",
   "GLITCH",
   "SIMULATE",
   "METRONOME",

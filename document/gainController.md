@@ -8,8 +8,8 @@
 `GAIN` コントローラは、全クライアント共通のゲイン（音量）を調整するためのミキサーUIです。
 
 - バックエンドの `cmdState.GAIN` を正本とし、Redis の `state:cmdState` に永続化する。
-- UIは10項目のスライダーを持つ。
-- `CLICK` を除く9項目は、発音中の音声へリアルタイムに反映される。
+- UIは11項目のスライダーを持つ。
+- `CLICK` を除く10項目は、発音中の音声へリアルタイムに反映される。
 - `CLICK` は次回のクリック発音時に反映される。
 - 値の範囲は `0.00〜2.00`、刻みは `0.01`。
 - ゲイン変更は全クライアントへ配信され、各端末の音声グラフへ適用される。
@@ -68,9 +68,10 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 | 5 | `CLICK` | 0.4 |
 | 6 | `BASS` | 1.5 |
 | 7 | `CHAT` | 1.5 |
-| 8 | `GLITCH` | 2 |
-| 9 | `SIMULATE` | 1.0 |
-| 10 | `METRONOME` | 0.9 |
+| 8 | `WEBRTC` | 1.0 |
+| 9 | `GLITCH` | 2 |
+| 10 | `SIMULATE` | 1.0 |
+| 11 | `METRONOME` | 0.9 |
 
 - 各スライダーは `min=0`, `max=2`, `step=0.01`。
 - 数値表示は小数2桁。
@@ -82,7 +83,7 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 
 ### 初期化・再接続
 
-1. `initGainUI()` が10項目のUIを生成する。
+1. `initGainUI()` が11項目のUIを生成する。
 2. バックエンドへ `gainReqFromClient` を送る。
 3. バックエンドの `gainReqFromClient` が現在の `cmdState.GAIN` を `gainFromServer` で配信する。
 4. フロントの `gainFromServer` ハンドラが `setGainUI()` と `applyGlobalGain()` を実行する。
@@ -103,7 +104,7 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 { "MASTER": 0.75 }
 ```
 
-全10項目を送ることはない。これにより、他クライアントの最新値を古い値で上書きする競合を減らしている。
+全11項目を送ることはない。これにより、他クライアントの最新値を古い値で上書きする競合を減らしている。
 
 5. バックエンドは受信したキーだけを更新する。
 6. 更新後の完全な `cmdState.GAIN` を `gainFromServer` で全クライアントへ配信する。
@@ -122,7 +123,7 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 
 ## 5. グローバルリアルタイム適用
 
-`GLOBAL_GAIN_KEYS` は `CLICK` を除く9項目。
+`GLOBAL_GAIN_KEYS` は `CLICK` を除く10項目。
 
 | キー | リアルタイム適用 | 適用先 | 備考 |
 |---|---|---|---|
@@ -133,6 +134,7 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 | `CLICK` | なし | `clickGain` | 次回のクリック発音時に反映 |
 | `BASS` | あり | `bassMixGain` | 発音中は即時反映 |
 | `CHAT` | あり | `chatGain` | フィルタ付きCHATも経由 |
+| `WEBRTC` | あり | `webRtcGain` | WebRTC通話の受信音声。通話中のみ発音 |
 | `GLITCH` | あり | `glitchGain` | MASTER配下 |
 | `SIMULATE` | あり | `simulateMixGain` | 発音中は即時反映 |
 | `METRONOME` | あり | 専用GainNodeなし | 次のtickから反映 |
@@ -156,6 +158,7 @@ masterGain（MASTER）
   ├─ bassMixGain ← bassGain（発音ゲート） ← bass oscillator
   ├─ simulateMixGain ← simulateGain（発音ゲート） ← simulate oscillator
   ├─ chatGain ← chat audio / chatFilter
+  ├─ webRtcGain ← WebRTC受信音声（MediaStreamAudioSourceNode）
   ├─ glitchGain ← convolver
   ├─ clickGain ← click oscillator
   └─ threeGain / GPS / accelerate など
@@ -216,6 +219,16 @@ AudioBufferSourceNode → GainNode → masterGain → masterPanner → muteGain 
 - `MASTER` の変更は再生中のサーバーTTSにも即時反映される。
 - `MUTE` は `muteGain` で適用される。
 
+### WEBRTC
+
+WebRTC通話の受信音声は、`MediaStreamAudioSourceNode → webRtcGain → masterGain → masterPanner → nightModeGain → muteGain → destination` の経路を通る。
+
+- `GAIN WEBRTC` / GAIN UIの`WEBRTC`スライダーで音量を変更する。範囲は `0〜2`、既定値は `1.0`。
+- `MASTER`、`MUTE`、ナイトモード、左右パンは既存の音声と同じように適用される。
+- `webRtcGain` は通話中だけ音声が入力される。通話していないときは値だけが保持され、次回の通話に使われる。
+- 通話の送信マイク音量には作用しない。受信側の再生音量だけを制御する。
+- WebAudio経由にできない場合は `#callVideo` の音声へフォールバックし、`WEBRTC`の値は反映されない。
+
 ### speechSynthesis
 
 中央パスの `speechSynthesis` はWeb Audioの外で再生されるため、`masterGain` を通らない。
@@ -232,7 +245,7 @@ AudioBufferSourceNode → GainNode → masterGain → masterPanner → muteGain 
 `isGainData()` で以下を検証する。
 
 - オブジェクトである
-- キーが既知の10項目のいずれか
+- キーが既知の11項目のいずれか
 - 値が有限数
 - 値が `0〜2`
 
@@ -279,12 +292,16 @@ Redisから復元した `cmdState.GAIN` は、起動時に `normalizeGainState()
 - `CLICK` はリアルタイム音量変更の対象外で、次回のクリック発音時に反映される。
 - `speechSynthesis` の `MASTER` 変更は次回の発話から反映される。サーバーTTSは即時反映。
 - `MASTER` は `GLITCH` を含むWeb Audio出力に適用される。そのため `GLITCH` は `masterPanner` の左右パン対象にもなる。
+- `WEBRTC` はWebRTC通話の受信音声にだけ作用する。送信マイク音量には作用しない。
+- `WEBRTC` は `masterGain` 配下のため、実効音量は `WEBRTC × MASTER` になる。`MASTER` が `0` の場合は通話音声も無音になる。
+- WebAudio経由にできない環境では `#callVideo` の音声へフォールバックし、`WEBRTC` の値は反映されない。
+- `WEBRTC` は全端末共通の値のため、通話の両端末が同じ値を使う。
 - GAIN UIは初回の `gainFromServer` が届くまで無効。切断中に開いた場合も、応答が届くまで操作できない。
 - 切断中のスライダー変更は `SocketFacade.emit()` が破棄するためサーバーへ送信されない。再接続時の `gainFromServer` でサーバー状態へ戻る。
 - スライダー操作は `input` ごとに部分更新を送る。送信回数の間引き（デバウンス）は未実装。
 - ゲイン変更は全クライアント共通。認証はないため、接続できるクライアントは誰でも変更できる。
 - バックエンドの入力バッファ `strings` は現状モジュール共有のため、`clearStringFromClient` は全クライアント共通の入力バッファをクリアする。
-- フロントエンドの `GAIN_DEFAULTS` はバックエンドの `cmdState.GAIN` 初期値と一致させる必要がある。
+- フロントエンドの `GAIN_DEFAULTS`、バックエンドの `cmdState.GAIN`、`resetParameters.ts` の `gainDefaults` は同じ初期値に揃える必要がある。
 - `snowleopard.html` ではGAIN UIは表示されない。グローバルゲインの同期・適用のみ行われる。
 - 実ブラウザ・複数端末での音量変化は自動テストでは検証していない。テストはGainNodeの呼び出し内容までを検証する。
 
@@ -318,6 +335,8 @@ Redisから復元した `cmdState.GAIN` は、起動時に `normalizeGainState()
 | `packages/frontend/src/initialize.ts` | counterbalanceのfeedbackLevel呼び出し |
 | `packages/frontend/src/initializeSnowleopard.ts` | snowleopard初期化後のゲイン同期 |
 | `packages/frontend/src/voice.ts` | サーバーTTSとspeechSynthesisのMASTER連動 |
+| `packages/frontend/src/webRTC/callAudio.ts` | WebRTC受信音声の接続・切断 |
+| `packages/frontend/src/webRTC/callClient.ts` | 受信trackの接続、`video.muted`の制御、通話終了時の切断 |
 | `packages/frontend/src/state/webAudio/gainState.ts` | 音声ノードの保持 |
 
 ## 11. テスト
@@ -329,9 +348,11 @@ Redisから復元した `cmdState.GAIN` は、起動時に `normalizeGainState()
 | `packages/backend/test/cmd/gainFromClient.test.ts` | 部分更新、範囲外クランプ、非有限値の無視 |
 | `packages/backend/test/cmd/gainValue.test.ts` | クランプ、起動時正規化 |
 | `packages/backend/test/socket/validateMessage.test.ts` | 未知キー・範囲外・非数値の拒否 |
-| `packages/frontend/test/webaudio/params/applyGlobalGain.test.ts` | 9キーのミックスバス適用、METRONOME値保持、CLICK除外 |
-| `packages/frontend/test/ui/gainUI.test.ts` | 10項目UI、部分送信、クランプ、CLICKテスト、表示トグル、Esc非表示 |
+| `packages/frontend/test/webaudio/params/applyGlobalGain.test.ts` | 10キーのミックスバス適用、METRONOME値保持、CLICK除外 |
+| `packages/frontend/test/ui/gainUI.test.ts` | 11項目UI、部分送信、クランプ、CLICKテスト、表示トグル、Esc非表示 |
 | `packages/frontend/test/ui/textInput.test.ts` | GAIN + EnterのUIトグルと入力クリア、Escape |
+| `packages/frontend/test/webRTC/callAudio.test.ts` | WebRTC受信音声のattach/detach、AudioContext停止時のフォールバック |
+| `packages/frontend/test/webRTC/callClient.test.ts` | 受信trackのWebAudio接続、`video.muted`、通話終了時の切断 |
 | `packages/frontend/test/webaudio/sound/globalGainChannels.test.ts` | 発音ゲートとミックスバスの分離、counterbalance |
 | `packages/frontend/test/webaudio/sound/metronome.test.ts` | 各tickの最新METRONOME音量 |
 | `packages/frontend/test/voice/voice.test.ts` | サーバーTTSのMASTER連動、speechSynthesisの音量 |
@@ -358,4 +379,5 @@ pnpm -F frontend build
 
 - `README.md`: キーボード操作と `GAIN` コマンド一覧
 - `document/voice.md`: VOICEとMASTERの関係
+- `document/webRtcCall.md`: WebRTC通話の受信音声と `WEBRTC` ゲイン
 - `document/frontend_test.md`: フロントエンドテストの構成

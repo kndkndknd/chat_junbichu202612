@@ -10,6 +10,7 @@ export const GLOBAL_GAIN_KEYS = [
   "WHITENOISE",
   "BASS",
   "CHAT",
+  "WEBRTC",
   "GLITCH",
   "SIMULATE",
   "METRONOME",
@@ -25,6 +26,7 @@ export const GAIN_DEFAULTS: Record<GlobalGainKey, number> = {
   WHITENOISE: 0.5,
   BASS: 1.5,
   CHAT: 1.5,
+  WEBRTC: 1.0,
   GLITCH: 2.0,
   SIMULATE: 1.0,
   METRONOME: 0.9,
@@ -64,6 +66,8 @@ const nodeFor = (key: GlobalGainKey): GainNode | null => {
       return gainState.bassMixGain;
     case "CHAT":
       return gainState.chatGain;
+    case "WEBRTC":
+      return gainState.webRtcGain;
     case "GLITCH":
       return gainState.glitchGain;
     case "SIMULATE":

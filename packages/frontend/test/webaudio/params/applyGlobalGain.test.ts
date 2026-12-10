@@ -22,6 +22,7 @@ const GAIN_STATE: gainStateType = {
   CLICK: 1,
   BASS: 1,
   CHAT: 1,
+  WEBRTC: 1,
   GLITCH: 1,
   SIMULATE: 1,
   METRONOME: 1,
@@ -34,6 +35,7 @@ describe("applyGlobalGain", () => {
   let whitenoise: GainNode;
   let bass: GainNode;
   let chat: GainNode;
+  let webRtc: GainNode;
   let glitch: GainNode;
   let simulate: GainNode;
   let active: GainNode;
@@ -45,6 +47,7 @@ describe("applyGlobalGain", () => {
     whitenoise = makeNode();
     bass = makeNode();
     chat = makeNode();
+    webRtc = makeNode();
     glitch = makeNode();
     simulate = makeNode();
     active = makeNode();
@@ -54,6 +57,7 @@ describe("applyGlobalGain", () => {
     gainState.whitenoiseMixGain = whitenoise;
     gainState.bassMixGain = bass;
     gainState.chatGain = chat;
+    gainState.webRtcGain = webRtc;
     gainState.glitchGain = glitch;
     gainState.simulateMixGain = simulate;
     gainState.oscGain = active;
@@ -69,6 +73,7 @@ describe("applyGlobalGain", () => {
       WHITENOISE: 0.5,
       BASS: 1.2,
       CHAT: 1.1,
+      WEBRTC: 1.3,
       GLITCH: 0,
       SIMULATE: 0.8,
       METRONOME: 0.7,
@@ -80,6 +85,7 @@ describe("applyGlobalGain", () => {
     expect(whitenoise.gain.setTargetAtTime).toHaveBeenCalledWith(0.5, 1.5, 0.01);
     expect(bass.gain.setTargetAtTime).toHaveBeenCalledWith(1.2, 1.5, 0.01);
     expect(chat.gain.setTargetAtTime).toHaveBeenCalledWith(1.1, 1.5, 0.01);
+    expect(webRtc.gain.setTargetAtTime).toHaveBeenCalledWith(1.3, 1.5, 0.01);
     expect(glitch.gain.setTargetAtTime).toHaveBeenCalledWith(0, 1.5, 0.01);
     expect(simulate.gain.setTargetAtTime).toHaveBeenCalledWith(0.8, 1.5, 0.01);
     expect(getGlobalGainValue("METRONOME")).toBe(0.7);
@@ -154,6 +160,7 @@ describe("applyGlobalGain", () => {
     expect(isGlobalGainKey("WHITENOISE")).toBe(true);
     expect(isGlobalGainKey("BASS")).toBe(true);
     expect(isGlobalGainKey("CHAT")).toBe(true);
+    expect(isGlobalGainKey("WEBRTC")).toBe(true);
     expect(isGlobalGainKey("GLITCH")).toBe(true);
     expect(isGlobalGainKey("SIMULATE")).toBe(true);
     expect(isGlobalGainKey("METRONOME")).toBe(true);
@@ -162,6 +169,7 @@ describe("applyGlobalGain", () => {
 
   it("既定値を持つ", () => {
     expect(GAIN_DEFAULTS.SINEWAVE).toBe(0.2);
+    expect(GAIN_DEFAULTS.WEBRTC).toBe(1.0);
     expect(GAIN_DEFAULTS.METRONOME).toBe(0.9);
   });
 });

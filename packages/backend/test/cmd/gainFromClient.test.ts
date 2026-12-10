@@ -12,6 +12,7 @@ vi.mock("../../src/state/states/cmdState", () => ({
       CLICK: 0.8,
       BASS: 1.5,
       CHAT: 1.5,
+      WEBRTC: 1.0,
       GLITCH: 2,
       SIMULATE: 1.0,
       METRONOME: 0.9,
@@ -30,6 +31,7 @@ const DEFAULTS: gainStateType = {
   CLICK: 0.8,
   BASS: 1.5,
   CHAT: 1.5,
+  WEBRTC: 1.0,
   GLITCH: 2,
   SIMULATE: 1.0,
   METRONOME: 0.9,
@@ -51,6 +53,14 @@ describe("gainFromClient", () => {
     gainFromClient({ ...DEFAULTS, MASTER: 0.5, BASS: 0.2 } as gainStateType, io);
     expect(cmdState.GAIN.MASTER).toBe(0.5);
     expect(cmdState.GAIN.BASS).toBe(0.2);
+  });
+
+  test("WEBRTC も部分更新できる", () => {
+    const { io, emit } = makeIo();
+    gainFromClient({ WEBRTC: 1.5 } as gainStateType, io);
+
+    expect(cmdState.GAIN.WEBRTC).toBe(1.5);
+    expect(emit).toHaveBeenCalledWith("gainFromServer", cmdState.GAIN);
   });
 
   test("範囲外の値は 0〜2 にクランプする", () => {

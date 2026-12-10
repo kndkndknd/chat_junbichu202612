@@ -140,6 +140,12 @@ export const initAudio = async (
   gainState.chatGain.gain.setValueAtTime(GAIN_DEFAULTS.CHAT, 0);
   gainState.chatGain.connect(gainState.masterGain);
 
+  // WebRTC 通話の受信音声。CHAT と同じく masterGain 配下に置き、
+  // MASTER / MUTE / ナイトモード / 左右パンを既存の音声と揃える。
+  gainState.webRtcGain = contextState.audioContext.createGain();
+  gainState.webRtcGain.gain.setValueAtTime(GAIN_DEFAULTS.WEBRTC, 0);
+  gainState.webRtcGain.connect(gainState.masterGain);
+
   // chat filter
   filterState.chatFilter = contextState.audioContext.createBiquadFilter();
   filterState.chatFilter.type = "lowpass";

@@ -80,13 +80,14 @@ describe("GAIN UI", () => {
     await initialize();
   });
 
-  it("10項目のスライダーを初期化し、同期前は無効にする", () => {
+  it("11項目のスライダーを初期化し、同期前は無効にする", () => {
     initGainUI();
 
     const container = body.children[0];
-    expect(container.children).toHaveLength(10);
+    expect(container.children).toHaveLength(11);
     expect(container.children[0].children[0].textContent).toBe("MASTER");
-    expect(container.children[9].children[0].textContent).toBe("METRONOME");
+    expect(container.children[7].children[0].textContent).toBe("WEBRTC");
+    expect(container.children[10].children[0].textContent).toBe("METRONOME");
     expect(rowInput(0).disabled).toBe(true);
     expect(rowInput(0).value).toBe("1");
     expect(rowValue(0).textContent).toBe("--");
@@ -95,13 +96,15 @@ describe("GAIN UI", () => {
 
   it("setGainUI でスライダーを有効化して値を反映する", () => {
     initGainUI();
-    setGainUI({ MASTER: 0.5, CHAT: 1.25 });
+    setGainUI({ MASTER: 0.5, CHAT: 1.25, WEBRTC: 1.4 });
 
     expect(rowInput(0).disabled).toBe(false);
     expect(rowInput(0).value).toBe("0.5");
     expect(rowValue(0).textContent).toBe("0.50");
     expect(rowInput(6).value).toBe("1.25");
     expect(rowValue(6).textContent).toBe("1.25");
+    expect(rowInput(7).value).toBe("1.4");
+    expect(rowValue(7).textContent).toBe("1.40");
   });
 
   it("スライダー操作では変更したキーだけを送信する", () => {
@@ -124,6 +127,14 @@ describe("GAIN UI", () => {
 
     expect(emit).toHaveBeenCalledTimes(1);
     expect(emit).toHaveBeenCalledWith("gainFromClient", { CHAT: 1.5 });
+
+    emit.mockClear();
+    const webRtc = rowInput(7);
+    webRtc.value = "1.75";
+    webRtc.dispatchEvent("input");
+
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith("gainFromClient", { WEBRTC: 1.75 });
   });
 
   it("スライダー操作時の範囲外値をクランプする", () => {
@@ -189,6 +200,7 @@ describe("GAIN UI", () => {
     expect(first.MASTER).toBe(2);
     expect(first.SINEWAVE).toBe(0);
     expect(first.CHAT).toBe(1);
+    expect(first.WEBRTC).toBe(1);
     expect(first.GLITCH).toBe(1);
     expect(first.BASS).toBe(1);
 
@@ -196,6 +208,7 @@ describe("GAIN UI", () => {
 
     expect(second.MASTER).toBe(0.5);
     expect(second.CHAT).toBe(1);
+    expect(second.WEBRTC).toBe(1);
     expect(second.GLITCH).toBe(1);
     expect(second.BASS).toBe(1);
   });

@@ -25,6 +25,8 @@
 - WebSocket は30秒間隔の ping/pong で死活監視し、pong が返らない接続は切断扱いにする。
 - 通話中は最背面の全画面映像を表示する。
   自動再生が拒否された場合は警告をログするだけで、通話状態は維持する。
+- 通話の受信音声はWebAudioの `webRtcGain` を経由し、`GAIN WEBRTC` / GAIN UIの
+  `WEBRTC` スライダーで音量を調整する。既定値は `1.0`、範囲は `0〜2`。
 
 ---
 
@@ -344,8 +346,11 @@ offer より前の answer、2回目の offer、2回目の answer は転送しな
 - `connectionState` の `failed` / `closed`、`iceConnectionState` の `failed` で終了する。
   `disconnected` は5秒の猶予後にまだ `disconnected` なら終了する。
 - `ontrack` で受信トラックを `MediaStream` に追加し、`#callVideo` に表示する。
-- `webRtcCallEndFromServer` / WebSocket 切断 / 接続失敗で PC を閉じ、表示を消す。
-- `flagState.mute` の変更に追従して `#callVideo.muted` を切り替える。
+  audio track は `callAudio.attachCallAudio()` で `webRtcGain` に接続する。
+- `webRtcCallEndFromServer` / WebSocket 切断 / 接続失敗で PC を閉じ、表示を消し、
+  `callAudio.detachCallAudio()` で音声を切断する。
+- WebAudio経由のときは `#callVideo.muted` を常に `true` にして二重再生を防ぐ。
+  WebAudioを使えない場合だけ、`flagState.mute` / ナイトモードに追従して要素音声を残す。
 - `#callVideo.play()` が拒否された場合は警告をログする（再生用 UI は表示しない）。
 
 ### 表示
@@ -357,6 +362,32 @@ offer より前の answer、2回目の offer、2回目の answer は転送しな
   に表示する。`z-index: -1` でキャンバス群（`#bckcnvs` 0 / `#videoBufferCnvs` 1 / `#cnvs` 2 / `#faceCanvas` 3）より背面に敷く。クラス `active` の付け外しで表示を制御する。
 - `#callVideo` は `pointer-events: none` にしてクリックを通す。
 - 相手映像のみを最背面の全画面映像として表示し、ローカル映像のプレビューは表示しない。通話終了は `WEBRTC` コマンドの再入力・`STOP`・顔認識の検出停止・接続断で行う。
+
+### 通話音声のゲイン
+
+受信音声は `callAudio.ts` でWebAudioへ接続する。
+
+```text
+remote audio track
+  └─ MediaStreamAudioSourceNode
+       └─ webRtcGain（GAIN WEBRTC）
+            └─ masterGain
+                 └─ masterPanner
+                      └─ nightModeGain
+                           └─ muteGain
+                                └─ destination
+```
+
+- `cmdState.GAIN.WEBRTC` が正本。既定値 `1.0`、範囲 `0〜2`。Redisに永続化する。
+- `GAIN WEBRTC <値>` と GAIN UI の `WEBRTC` スライダーで変更できる。
+- 変更は `gainFromServer` で全クライアントへ配信され、`applyGlobalGain` が
+  `gainState.webRtcGain` に即時適用する。通話中でも反映される。
+- `webRtcGain` は `masterGain` 配下のため、`MASTER` / `MUTE` / ナイトモード /
+  左右パンが既存の音声と同じように効く。
+- 通話の送信マイク音量には作用しない。受信側の再生音量だけを制御する。
+- WebAudioを使えない場合や `AudioContext` が `running` でない場合は
+  `#callVideo` の音声へフォールバックする。この場合 `WEBRTC` の値は反映されない。
+- 通話終了・置換・track ended で source を切断する。`webRtcGain` の値は保持する。
 
 ---
 
@@ -409,6 +440,7 @@ T=n       再入力 / 切断 / 別の通話で置換されて終了
 - **メディアのサーバ中継なし**: サーバはシグナリングのみ。TURN も werift も使わない。
 - **コマンド由来は answerer の承諾が必要**: `WEBRTC` コマンドの通話は、answerer が確認UIで `ACCEPT` するまでメディアを送受信しない。15秒以内に承諾されない場合は `timeout` で終了する。`happy` の顔認識由来だけは自動応答する。
 - **自動再生**: ブラウザの自動再生ポリシーで `#callVideo.play()` が拒否される場合がある。その場合は警告をログするだけで、通話状態は維持する（Safari / iOS は実機確認が必要）。
+- **通話音声のゲイン**: `WEBRTC` は受信音声だけに作用し、送信マイクには作用しない。`masterGain` 配下のため、実効音量は `WEBRTC × MASTER` になる。`MASTER = 0` の場合は通話音声も無音になる。WebAudio経由にできない場合は `#callVideo` の音声へフォールバックし、`WEBRTC` の値は反映されない。
 - **テスト範囲**: `callSession` の開始・候補除外・中継ルート・終了・切断・origin フィルタ・
   answer タイムアウト・置換時の既存通話維持
   （`test/webRTC/callSession.test.ts`）、`receiveFaceDetectResult` の happy 分岐（通話と同時の CHAT）、
@@ -422,6 +454,10 @@ T=n       再入力 / 切断 / 別の通話で置換されて終了
   （`test/socket/validateMessage.test.ts`）、
   WebRTC メッセージの検証・転送（`test/socket/webRtcMessage.test.ts`）、
   コマンド由来 answerer の承諾待ち・承諾後の answer（`test/webRTC/callClient.test.ts`）、
+  WebRTC受信音声のattach/detachとAudioContext停止時のフォールバック
+  （`test/webRTC/callAudio.test.ts`）、
+  audio trackのWebAudio接続・`video.muted`・通話終了時の切断
+  （`test/webRTC/callClient.test.ts`）、
   WS heartbeat（`test/socket/heartbeat.test.ts`）、
   クライアントの置換競合・disconnected・自動再生失敗時の警告・通話終了時の映像クリア
   （`test/webRTC/callClient.test.ts`）。
@@ -450,7 +486,8 @@ T=n       再入力 / 切断 / 別の通話で置換されて終了
 
 ### フロントエンド
 
-- `packages/frontend/src/webRTC/callClient.ts` — RTCPeerConnection・シグナリング・映像表示
+- `packages/frontend/src/webRTC/callClient.ts` — RTCPeerConnection・シグナリング・映像表示・通話音声の接続制御
+- `packages/frontend/src/webRTC/callAudio.ts` — WebRTC受信音声のWebAudio接続・切断
 - `packages/frontend/src/webRTC/events.ts` — イベント名定数
 - `packages/frontend/src/socket.ts` — `initWebRtcCall()` の呼び出し
 - `packages/frontend/html/index.html` / `snowleopard.html` — `#callVideo`

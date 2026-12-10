@@ -106,6 +106,8 @@ describe("validateMessage", () => {
     expect(isResizeData({ width: "100" })).toBe(false);
     expect(isGainData({ MASTER: 1, CHAT: 0.5 })).toBe(true);
     expect(isGainData({ MASTER: 0, GLITCH: 2 })).toBe(true);
+    expect(isGainData({ WEBRTC: 1 })).toBe(true);
+    expect(isGainData({ WEBRTC: 2.1 })).toBe(false);
     expect(isGainData({ MASTER: "1" })).toBe(false);
     expect(isGainData({ MASTER: 3 })).toBe(false);
     expect(isGainData({ MASTER: -0.1 })).toBe(false);

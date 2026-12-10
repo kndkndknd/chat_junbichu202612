@@ -18,6 +18,7 @@ const gainDefaults: gainStateType = {
   CLICK: 0.4,
   BASS: 1.5,
   CHAT: 1.5,
+  WEBRTC: 1.0,
   GLITCH: 2,
   SIMULATE: 1.0,
   METRONOME: 0.9,

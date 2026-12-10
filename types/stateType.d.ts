@@ -8,6 +8,7 @@ export type gainStateType = {
   CLICK: number;
   BASS: number;
   CHAT: number;
+  WEBRTC: number;
   GLITCH: number;
   SIMULATE: number;
   METRONOME: number;

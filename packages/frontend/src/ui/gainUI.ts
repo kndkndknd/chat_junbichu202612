@@ -17,6 +17,7 @@ const ITEMS: Array<{ key: keyof gainStateType; label: string }> = [
   { key: "CLICK",      label: "CLICK" },
   { key: "BASS",       label: "BASS" },
   { key: "CHAT",       label: "CHAT" },
+  { key: "WEBRTC",     label: "WEBRTC" },
   { key: "GLITCH",     label: "GLITCH" },
   { key: "SIMULATE",   label: "SIMULATE" },
   { key: "METRONOME",  label: "METRONOME" },

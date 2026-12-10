@@ -21,6 +21,7 @@ import { bpmState, bpmStateDefault } from "../../src/state/states/bpmState";
 const makeDirty = () => {
   cmdState.PORTAMENT = 5;
   cmdState.GAIN.MASTER = 0.1;
+  cmdState.GAIN.WEBRTC = 0.2;
   cmdState.FADE.IN = 3;
   cmdState.VOICE = ["c1"];
   cmdState.voiceLang = "ja-JP";
@@ -76,6 +77,7 @@ describe("resetParameters", () => {
     expect(reset).toEqual([...RESETTABLE_PARAMETERS]);
     expect(cmdState.PORTAMENT).toBe(0);
     expect(cmdState.GAIN.MASTER).toBe(1.0);
+    expect(cmdState.GAIN.WEBRTC).toBe(1.0);
     expect(cmdState.FADE.IN).toBe(0);
     expect(cmdState.VOICE).toEqual([]);
     expect(cmdState.voiceLang).toBe("en-US");

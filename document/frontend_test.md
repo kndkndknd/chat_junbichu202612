@@ -71,14 +71,15 @@ pnpm -F frontend exec vitest run
 | `test/quantize/quantizeFromServer.test.ts` | `quantizeFromServer` / `refreshQuantizeInterval` / `playPendingQuantizeChunk` | `src/quantize/quantizeFromServer.ts` | flag/beat 反映 / EMPTY・UPLOAD 追加の未知 stream を登録 / ON→OFF で streamChunk 破棄と CHAT の chatReq / 初回チャンク即再生（pending 消費・flag false 時は再生しない） / 稼働中は再アームしない / 全 false で停止 / BPM 変更の位相保持再アーム |
 | `test/quantize/bpmFromServer.test.ts` | `bpmFromServer` | `src/quantize/bpmFromServer.ts` | ストリーム指定で bar 更新と `refreshQuantizeInterval(true)` / METRONOME は metronome のみ / MODULATION は何もしない / source 非配列は return |
 | `test/quantize/quantizeParamFromServer.test.ts` | `quantizeParamFromServer` | `src/quantize/quantizeParamFromServer.ts` | 対象 stream の beat のみ反映（flag 不変） / 未知 stream は flag=false で追加 / streams 外・data なしは更新しない / CHAT beat の canvas 表示 |
-| `test/ui/gainUI.test.ts` | `initGainUI` / `toggleGainUI` / `hideGainUI` / `setGainUI` | `src/ui/gainUI.ts` | 10項目の初期化 / 同期前の無効化 / 値の反映 / 変更キーだけの部分送信 / 範囲外クランプ / CLICK の change 発音 / 表示トグル / 非表示 / 不正値のフォールバック |
+| `test/ui/gainUI.test.ts` | `initGainUI` / `toggleGainUI` / `hideGainUI` / `setGainUI` | `src/ui/gainUI.ts` | 11項目の初期化 / 同期前の無効化 / 値の反映 / 変更キーだけの部分送信 / 範囲外クランプ / CLICK の change 発音 / 表示トグル / 非表示 / 不正値のフォールバック |
 | `test/ui/textInput.test.ts` | `keyDown` | `src/textInput.ts` | GAIN + Enter でUIトグルと入力クリア / Escape でUI非表示と入力クリア |
 | `test/stream/loop/loopToggle.test.ts` | `loopToggle` / `loopClear` | `src/stream/loop/loopToggle.ts` | 追加 / トグル削除 / 必ず削除 / 未登録 stream の初期化 |
 | `test/stream/loop/loopPlay.test.ts` | `loopPlay` | `src/stream/loop/loopPlay.ts` | 対象でも flag=false なら再生しない / flag=true なら streamPlay |
 | `test/stream/socketFromServer/recordReqFromServer.test.ts` | `recordReqFromServer` / `recordChunkSent` | `src/stream/socketFromServer/recordReqFromServer.ts` | 30チャンクで録画停止 / 新しい要求でカウントをリセット / 不正な chunkCount は無視 |
 | `test/webaudio/mute.test.ts` | `mute` | `src/webaudio/mute.ts` | muteGain を 0 へ / 1 へ戻す / 初期化前でも状態更新 |
 | `test/nightAudio.test.ts` | `setNightModeAudio` / `onNightModeChange` | `src/nightAudio.ts` | nightModeGain を 0 へ / 1 へ戻す / 状態とリスナー通知 / 初期化前でも状態更新 |
-| `test/webRTC/callClient.test.ts` | `initWebRtcCall` / シグナリング状態 | `src/webRTC/callClient.ts` | RTCPeerConnection / MediaStream / DOM をモック。置換中の古い answer・offer が新しい通話を壊さない / disconnected の猶予終了と connected 復帰 / 自動再生失敗時の警告 / 通話終了時の映像クリア / PC 生成失敗時の終了通知 / command 由来 answerer の承諾待ち・承諾後の answer・拒否 / init の重複登録防止 |
+| `test/webRTC/callClient.test.ts` | `initWebRtcCall` / シグナリング状態 | `src/webRTC/callClient.ts` | RTCPeerConnection / MediaStream / DOM をモック。置換中の古い answer・offer が新しい通話を壊さない / disconnected の猶予終了と connected 復帰 / 自動再生失敗時の警告 / 通話終了時の映像クリアと音声切断 / audio trackのWebAudio接続と`video.muted` / PC 生成失敗時の終了通知 / command 由来 answerer の承諾待ち・承諾後の answer・拒否 / init の重複登録防止 |
+| `test/webRTC/callAudio.test.ts` | `attachCallAudio` / `detachCallAudio` / `isCallAudioRouted` | `src/webRTC/callAudio.ts` | audio trackの接続 / video trackの除外 / AudioContext・webRtcGain未初期化 / AudioContext停止時のフォールバック / source生成失敗 / detach / track ended |
 | `test/webaudio/params/applyGlobalGain.test.ts` | `applyGlobalGain` ほか | `src/webaudio/params/applyGlobalGain.ts` | ミックスバスへの即時適用 / クランプ / 非数値スキップ / 個別キー / METRONOME / 未初期化時 |
 | `test/state/muteState.test.ts` | `onMuteChange` / `emitMuteChange` | `src/state/muteState.ts` | 通知 / 複数リスナー / 解除後の非通知 |
 | `test/quantize/quantizeStream.test.ts` | `ensureQuantizeStream` | `src/quantize/quantizeStream.ts` | 未知 stream の flag=false 登録 / beat 指定 / 既存参照を返す |

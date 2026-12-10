@@ -97,7 +97,7 @@ pnpm install
 - `Escape`: 全停止（STOP 相当）。WebRTC 通話も終了する。GAIN UI表示中はUIも閉じる。
 - 通話は `WEBRTC` の再入力、`STOP`、顔認識のアクティブ端末の検出停止（2回連続失敗の5秒後）、停止待ち中の別端末への交代などで終了します。
 - `\`: BASS のトグル（`nosound` 以外）。
-- `GAIN` + Enter: ゲイン UI の表示切替。入力文字列はクリアされます。`MASTER` / `SINEWAVE` / `FEEDBACK` / `WHITENOISE` / `BASS` / `CHAT` / `GLITCH` / `SIMULATE` / `METRONOME` は発音中の音量へ即時反映され、`CLICK` は次回のクリック発音時に反映されます。詳細は [gainController.md](./document/gainController.md) を参照してください。
+- `GAIN` + Enter: ゲイン UI の表示切替。入力文字列はクリアされます。`MASTER` / `SINEWAVE` / `FEEDBACK` / `WHITENOISE` / `BASS` / `CHAT` / `WEBRTC` / `GLITCH` / `SIMULATE` / `METRONOME` は発音中の音量へ即時反映され、`CLICK` は次回のクリック発音時に反映されます。`WEBRTC` は通話の受信音声に作用します。詳細は [gainController.md](./document/gainController.md) を参照してください。
 - 入力が空の状態でスペース: タップで BPM を計測（メトロノーム）。
 - `BASSS`: 高音プロパティ付きの BASS。
 
@@ -147,7 +147,7 @@ pnpm install
 | --- | --- |
 | `SELF` | その端末のみで発音する self フラグをトグル。 |
 | `FACEDETECT` | 入力端末の顔認識をトグル。既定は ON。ナイトモード中は OFF 固定で ON にできない。 |
-| `WEBRTC` | 入力端末ともう1台の間で WebRTC 通話を開始。もう一度入力すると終了。`<index> WEBRTC` で指定番号の端末と通話（自分の番号ならランダム）。コマンド由来の通話は相手端末の承諾が必要。15秒以内に answer が返らない場合は `timeout` で終了する。 |
+| `WEBRTC` | 入力端末ともう1台の間で WebRTC 通話を開始。もう一度入力すると終了。`<index> WEBRTC` で指定番号の端末と通話（自分の番号ならランダム）。コマンド由来の通話は相手端末の承諾が必要。15秒以内に answer が返らない場合は `timeout` で終了する。通話の受信音量は `GAIN WEBRTC` で調整する。 |
 | `MUTE` / `UNMUTE` | 全端末の音声出力をミュート / 解除。`MUTE ON` / `MUTE OFF` も可。 |
 | `NIGHTMODE` / `MORNINGMODE` | 全端末のナイトモードを開始 / 解除。詳細は [nightMode.md](./document/nightMode.md)。 |
 | `NO` / `NUMBER` | 各クライアントの index 番号を表示。 |
@@ -176,7 +176,7 @@ pnpm install
 | `BUFFER` / `BUFFERSIZE <数値>` | basisBufferSize を変更。 |
 | `CLEAR` / `INIT <BUFFER\|REDIS\|stream\|INDEX>` | Redis のバッファ / index を初期化。 |
 | `FADE ...` | フェード制御（`FADE IN/OUT [秒]`, `FADE OFF`, `FADE <cmd>`）。 |
-| `GAIN <key> [値]` | ゲイン値の設定・表示。値は 0〜2 にクランプ。`gainFromClient` の未知キー・範囲外値は拒否。`CLICK` 以外のゲインは発音中の音量へ即時反映。詳細は [gainController.md](./document/gainController.md)。 |
+| `GAIN <key> [値]` | ゲイン値の設定・表示。値は 0〜2 にクランプ。`gainFromClient` の未知キー・範囲外値は拒否。`CLICK` 以外のゲインは発音中の音量へ即時反映。`WEBRTC` は通話の受信音声へ即時反映。詳細は [gainController.md](./document/gainController.md)。 |
 | `GET` / `YOUTUBE ...` | ライブストリーム取得（`GET LIVESTREAM [query]`）。 |
 | `HELP [cmd]` | ヘルプ表示。 |
 | `INSERT` / `FIND ...` | Postgres 系へのストリーム保存・検索。 |

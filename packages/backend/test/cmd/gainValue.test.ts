@@ -33,6 +33,7 @@ describe("clampGain", () => {
       CLICK: 0.4,
       BASS: 1.5,
       CHAT: 1.5,
+      WEBRTC: 1,
       GLITCH: 2,
       SIMULATE: 1,
       METRONOME: 0.9,
@@ -43,6 +44,7 @@ describe("clampGain", () => {
     expect(gain.MASTER).toBe(2);
     expect(gain.FEEDBACK).toBe(0);
     expect(gain.SINEWAVE).toBe(0.2);
+    expect(gain.WEBRTC).toBe(1);
     expect(gain.GLITCH).toBe(2);
   });
 });

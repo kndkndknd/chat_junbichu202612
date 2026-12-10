@@ -4,9 +4,10 @@
 // TURN / STUN は使わない（同一 LAN 前提）。通話はサーバの 20 秒ガード終了時に
 // webRtcCallEndFromServer で終了する。
 //
-// 映像は #callVideo をキャンバス群の最背面に敷く。音声はグローバル
-// ミュート（flagState.mute）に追従する。自動再生が拒否された場合は
-// 警告をログするだけで、通話状態は維持する。
+// 映像は #callVideo をキャンバス群の最背面に敷く。音声は webRtcGain を
+// 経由し、GAIN WEBRTC / MUTE / ナイトモードに追従する。WebAudio を
+// 使えない場合は従来どおり #callVideo の音声を使う。自動再生が拒否された
+// 場合は警告をログするだけで、通話状態は維持する。
 //
 // 非同期処理（createOffer / setRemoteDescription など）の途中で通話が
 // 置換・終了されることがあるため、await の後は必ず接続と callId を
@@ -25,6 +26,7 @@ import type {
 import { flagState, socketState, streamState } from "../state";
 import { onMuteChange } from "../state/muteState";
 import { onNightModeChange } from "../nightAudio";
+import { attachCallAudio, detachCallAudio, isCallAudioRouted } from "./callAudio";
 import { WEBRTC_CLIENT_TO_SERVER, WEBRTC_SERVER_TO_CLIENT } from "./events";
 
 type WebRtcRole = webRtcRoleType;
@@ -69,6 +71,15 @@ const getRemoteVideo = (): HTMLVideoElement | null => {
   return remoteVideo;
 };
 
+// WebAudio 経由のときは要素側を常にミュートし、二重再生を防ぐ。
+// WebAudio を使えない場合だけ、従来どおり MUTE / ナイトモードに追従させる。
+const applyVideoMute = (): void => {
+  const video = getRemoteVideo();
+  if (!video) return;
+  video.muted =
+    isCallAudioRouted() || flagState.mute || flagState.nightMode;
+};
+
 const emit = (event: webRtcClientToServerEventType, data: unknown): void => {
   socketState.socket?.emit(event, data);
 };
@@ -103,6 +114,7 @@ const isCurrentCall = (
 const teardown = (reason?: string): void => {
   clearDisconnectTimer();
   clearPendingAnswer();
+  detachCallAudio();
   if (pc) {
     pc.onicecandidate = null;
     pc.ontrack = null;
@@ -121,6 +133,7 @@ const teardown = (reason?: string): void => {
   if (video) {
     video.srcObject = null;
     video.classList.remove("active");
+    applyVideoMute();
   }
   if (reason) log(`ended: ${reason}`);
 };
@@ -144,7 +157,7 @@ const showOverlay = (): void => {
     return;
   }
   video.classList.add("active");
-  video.muted = flagState.mute || flagState.nightMode;
+  applyVideoMute();
 };
 
 const playRemoteVideo = (): void => {
@@ -162,12 +175,22 @@ const playRemoteVideo = (): void => {
   }
 };
 
+const ensureCallAudio = (): void => {
+  if (!remoteStream || isCallAudioRouted()) return;
+  const track = remoteStream.getAudioTracks()[0];
+  if (track) attachCallAudio(track);
+};
+
 const attachRemoteStream = (): void => {
+  if (!remoteStream) return;
+  // 映像要素がない場合でも WebAudio で音声だけは再生できるよう、
+  // video の有無を確認する前に音声接続を試す。
+  ensureCallAudio();
   const video = getRemoteVideo();
-  if (!video || !remoteStream) return;
+  if (!video) return;
   showOverlay();
   video.srcObject = remoteStream;
-  video.muted = flagState.mute || flagState.nightMode;
+  applyVideoMute();
   playRemoteVideo();
 };
 
@@ -537,17 +560,11 @@ export const initWebRtcCall = (): void => {
     teardown("socket-disconnected");
   });
 
-  onMuteChange((muted) => {
-    const video = getRemoteVideo();
-    if (video && video.srcObject) {
-      video.muted = muted || flagState.nightMode;
-    }
+  onMuteChange(() => {
+    applyVideoMute();
   });
 
-  onNightModeChange((active) => {
-    const video = getRemoteVideo();
-    if (video && video.srcObject) {
-      video.muted = flagState.mute || active;
-    }
+  onNightModeChange(() => {
+    applyVideoMute();
   });
 };
