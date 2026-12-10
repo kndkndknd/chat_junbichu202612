@@ -86,8 +86,8 @@ describe("GAIN UI", () => {
     const container = body.children[0];
     expect(container.children).toHaveLength(11);
     expect(container.children[0].children[0].textContent).toBe("MASTER");
-    expect(container.children[7].children[0].textContent).toBe("WEBRTC");
-    expect(container.children[10].children[0].textContent).toBe("METRONOME");
+    expect(container.children[9].children[0].textContent).toBe("METRONOME");
+    expect(container.children[10].children[0].textContent).toBe("WEBRTC");
     expect(rowInput(0).disabled).toBe(true);
     expect(rowInput(0).value).toBe("1");
     expect(rowValue(0).textContent).toBe("--");
@@ -103,8 +103,8 @@ describe("GAIN UI", () => {
     expect(rowValue(0).textContent).toBe("0.50");
     expect(rowInput(6).value).toBe("1.25");
     expect(rowValue(6).textContent).toBe("1.25");
-    expect(rowInput(7).value).toBe("1.4");
-    expect(rowValue(7).textContent).toBe("1.40");
+    expect(rowInput(10).value).toBe("1.4");
+    expect(rowValue(10).textContent).toBe("1.40");
   });
 
   it("スライダー操作では変更したキーだけを送信する", () => {
@@ -129,7 +129,7 @@ describe("GAIN UI", () => {
     expect(emit).toHaveBeenCalledWith("gainFromClient", { CHAT: 1.5 });
 
     emit.mockClear();
-    const webRtc = rowInput(7);
+    const webRtc = rowInput(10);
     webRtc.value = "1.75";
     webRtc.dispatchEvent("input");
 

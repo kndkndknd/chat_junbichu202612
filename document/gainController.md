@@ -68,10 +68,10 @@ Escape を押すと `hideGainUI()` でUIを非表示にする。
 | 5 | `CLICK` | 0.4 |
 | 6 | `BASS` | 1.5 |
 | 7 | `CHAT` | 1.5 |
-| 8 | `WEBRTC` | 1.0 |
-| 9 | `GLITCH` | 2 |
-| 10 | `SIMULATE` | 1.0 |
-| 11 | `METRONOME` | 0.9 |
+| 8 | `GLITCH` | 2 |
+| 9 | `SIMULATE` | 1.0 |
+| 10 | `METRONOME` | 0.9 |
+| 11 | `WEBRTC` | 1.0 |
 
 - 各スライダーは `min=0`, `max=2`, `step=0.01`。
 - 数値表示は小数2桁。
