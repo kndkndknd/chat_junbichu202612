@@ -3,4 +3,4 @@ Description=Redis daily RDB snapshot and flush
 
 [Service]
 Type=oneshot
-ExecStart=/home/knd/chat_itsuki/docker/redis/snapshot_and_flush.sh
+ExecStart=/home/knd/chat/chat_junbichu202612/docker/redis/snapshot_and_flush.sh
