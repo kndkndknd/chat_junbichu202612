@@ -4,6 +4,7 @@ import {
   type FaceMaskBackfillCollection,
   type FaceMaskBackfillDocument,
 } from "../../src/faceMask/backfill";
+import { FaceMaskSidecarError } from "../../src/faceMask/sidecarClient";
 
 const JPEG = "data:image/jpeg;base64,AAAA";
 
@@ -234,5 +235,90 @@ describe("runFaceMaskBackfillBatch", () => {
 
     expect(mask).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ processed: 1, paused: true });
+  });
+
+  test("恒久エラーはfailedにして次のドキュメントへ進む", async () => {
+    const { collection, updateOne } = makeCollection([
+      { _id: "doc-a", video: JPEG, timestamp: 1 },
+      { _id: "doc-b", video: JPEG, timestamp: 2, faceRotation: 0 },
+    ]);
+    const mask = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new FaceMaskSidecarError("DECODE_FAILED", "bad image", true),
+      )
+      .mockResolvedValueOnce({
+        facesDetected: 0,
+        masked: false,
+        rotationUsed: 0,
+        processingMs: 1,
+      });
+
+    const result = await runFaceMaskBackfillBatch(
+      collection,
+      makeSidecar(mask),
+      {
+        limit: 10,
+        rotationAuto: true,
+        upperArchInset: 0.2,
+        jpegQuality: 90,
+      },
+    );
+
+    expect(mask).toHaveBeenCalledTimes(2);
+    expect(updateOne).toHaveBeenNthCalledWith(
+      1,
+      { _id: "doc-a" },
+      {
+        $set: expect.objectContaining({ faceMaskStatus: "failed" }),
+      },
+    );
+    expect(updateOne).toHaveBeenNthCalledWith(
+      2,
+      { _id: "doc-b" },
+      {
+        $set: expect.objectContaining({ faceMaskStatus: "no_face" }),
+      },
+    );
+    expect(result).toMatchObject({
+      processed: 2,
+      failed: 1,
+      noFace: 1,
+    });
+  });
+
+  test("顔検出なのにmasked=falseならno_faceにせずfailedにする", async () => {
+    const { collection, updateOne } = makeCollection([
+      { _id: "doc-c", video: JPEG, timestamp: 1, faceRotation: 0 },
+    ]);
+    const mask = vi.fn(async () => ({
+      facesDetected: 1,
+      masked: false,
+      rotationUsed: 0,
+      processingMs: 1,
+    }));
+
+    const result = await runFaceMaskBackfillBatch(
+      collection,
+      makeSidecar(mask),
+      {
+        limit: 10,
+        rotationAuto: true,
+        upperArchInset: 0.2,
+        jpegQuality: 90,
+      },
+    );
+
+    expect(updateOne).toHaveBeenCalledWith(
+      { _id: "doc-c" },
+      {
+        $set: expect.objectContaining({ faceMaskStatus: "failed" }),
+      },
+    );
+    expect(result).toMatchObject({
+      processed: 1,
+      failed: 1,
+      noFace: 0,
+    });
   });
 });

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const { chatReceiveMock, faceMaskMock } = vi.hoisted(() => ({
   chatReceiveMock: vi.fn(),
   faceMaskMock: {
+    markChunkIncoming: vi.fn(),
     noteChunk: vi.fn(async () => undefined),
   },
 }));
@@ -71,7 +72,7 @@ describe("workletBufferFromClient", () => {
     expect(chatReceiveMock).not.toHaveBeenCalled();
   });
 
-  test("PLAYBACK は faceRotation を保存し、チャンク到着を通知する", async () => {
+  test("PLAYBACK は push 前に pending へ戻し、チャンク到着を通知する", async () => {
     const audio = new Float32Array(8192).buffer;
     await workletBufferFromClient(
       {
@@ -84,6 +85,13 @@ describe("workletBufferFromClient", () => {
       "client-1",
     );
 
+    expect(faceMaskMock.markChunkIncoming).toHaveBeenCalledWith(5);
+    expect(faceMaskMock.noteChunk).toHaveBeenCalledWith(5);
+    expect(
+      faceMaskMock.markChunkIncoming.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      vi.mocked(streamsRedis.push).mock.invocationCallOrder[0],
+    );
     expect(streamsRedis.push).toHaveBeenCalledWith(
       "PLAYBACK",
       expect.objectContaining({
@@ -91,7 +99,6 @@ describe("workletBufferFromClient", () => {
         faceRotation: 90,
       }),
     );
-    expect(faceMaskMock.noteChunk).toHaveBeenCalledWith(5);
   });
 
   test("TIMELAPSE は記録しない", async () => {

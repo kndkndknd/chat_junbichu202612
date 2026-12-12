@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+const { faceMaskMock } = vi.hoisted(() => ({
+  faceMaskMock: {
+    beginRecording: vi.fn(async () => undefined),
+    finishRecording: vi.fn(async () => undefined),
+    noteChunk: vi.fn(async () => undefined),
+  },
+}));
+
 vi.mock("../../src/state", () => ({
   currentState: { RECORD: false },
   cmdState: { VOICE: [] as string[] },
@@ -15,6 +23,9 @@ vi.mock("../../src/redis/streamsRedis", () => ({
   streamsRedis: {
     getMaxRecordIndex: vi.fn(async () => null),
   },
+}));
+vi.mock("../../src/faceMask", () => ({
+  faceMaskService: faceMaskMock,
 }));
 
 import { recordReqEmit } from "../../src/socket/ioEmit";
@@ -35,6 +46,7 @@ describe("recordEmit", () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     cancelRecordWindow();
+    vi.clearAllMocks();
   });
 
   test("録画はタイマーではなくチャンク数で終了する", () => {
@@ -57,6 +69,17 @@ describe("recordEmit", () => {
 
     recordChunkReceived("client", "PLAYBACK", index);
     expect(currentState.RECORD).toBe(false);
+  });
+
+  test("30チャンク到達時にfinishRecordingを呼ぶ", () => {
+    const index = getRecordIndex();
+    recordEmit("client");
+
+    for (let i = 0; i < RECORD_CHUNK_COUNT; i++) {
+      recordChunkReceived("client", "PLAYBACK", index);
+    }
+
+    expect(faceMaskMock.finishRecording).toHaveBeenCalledWith(index);
   });
 
   test("古い recordIndex のチャンクは新しい録画に数えない", () => {

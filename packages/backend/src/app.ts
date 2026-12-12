@@ -403,5 +403,11 @@ loadAllStates()
     // 起動時点で夜間ウィンドウ内なら即 ON。以降 1 分ごとに境界を判定する。
     startNightModeSchedule();
   })
-  .catch((err) => console.error("Redis init error:", err));
+  .catch((err) => {
+    console.error("Redis init error:", err);
+    // ストリーム初期化に失敗しても、白抜き状態の復旧とオンデマンド処理は
+    // 試す。init内でloadに失敗した場合はstatusLoadCompletedを立てて
+    // 以後のキュー投入を許可する。
+    void faceMaskService.init();
+  });
 cmdLogging("START");

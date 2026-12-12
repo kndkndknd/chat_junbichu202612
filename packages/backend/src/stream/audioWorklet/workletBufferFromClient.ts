@@ -43,6 +43,11 @@ export const workletBufferFromClient = async (
   } else if (data.source === "PLAYBACK") {
     const bufferSize = data.bufferSize || streamState.basisBufferSize;
     const faceRotation = clientState.client[id]?.faceRotation ?? 0;
+    // push前に録画状態をpendingへ戻し、pushからnoteChunkまでの間に
+    // 未処理JPEGが再生されないようにする。
+    if (data.index !== undefined) {
+      faceMaskService.markChunkIncoming(data.index);
+    }
     await streamsRedis.push("PLAYBACK", {
       source: "PLAYBACK",
       audio: data.audio,

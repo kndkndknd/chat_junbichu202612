@@ -127,6 +127,9 @@ export const recordChunkReceived = (
   clearRecordTimer(window);
   recordWindow = null;
   currentState.RECORD = false;
+  if (window.index !== undefined) {
+    void faceMaskService.finishRecording(window.index);
+  }
 };
 
 export const recordEmit = (target?: string, textPrint?: boolean) => {

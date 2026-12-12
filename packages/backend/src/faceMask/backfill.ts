@@ -1,4 +1,4 @@
-import type { FaceMaskSidecarClient } from "./sidecarClient";
+import { FaceMaskSidecarError, type FaceMaskSidecarClient } from "./sidecarClient";
 import type { FaceMaskRotation, FaceMaskSidecarResult } from "./types";
 
 const JPEG_PREFIX = "data:image/jpeg;base64,";
@@ -150,7 +150,17 @@ export const runFaceMaskBackfillBatch = async (
         if (result.facesDetected > 0 || candidates.length === 1) break;
       }
     } catch (error) {
-      // sidecar 停止時は未処理のまま残し、次回起動時に再試行する。
+      if (error instanceof FaceMaskSidecarError && error.permanent) {
+        // 画像不正など、同じ入力を再試行しても成功しないドキュメント。
+        failed += 1;
+        processed += 1;
+        console.warn(
+          `[faceMask] backfill permanent error _id=${String(document._id)}: ${error.message}`,
+        );
+        await setBackfillStatus(collection, document, "failed", rotation, now);
+        continue;
+      }
+      // sidecar停止時は未処理のまま残し、次回起動時に再試行する。
       return {
         processed,
         masked,
@@ -162,7 +172,16 @@ export const runFaceMaskBackfillBatch = async (
     }
 
     processed += 1;
-    if (result?.facesDetected && result.masked && result.imageBase64) {
+    if (result?.facesDetected) {
+      if (!result.masked || !result.imageBase64) {
+        // 顔を検出したのにマスク画像がない状態はno_faceにしない。
+        failed += 1;
+        console.warn(
+          `[faceMask] backfill detected face without mask _id=${String(document._id)}`,
+        );
+        await setBackfillStatus(collection, document, "failed", rotation, now);
+        continue;
+      }
       masked += 1;
       await setBackfillStatus(
         collection,
