@@ -14,8 +14,8 @@ const mocks = vi.hoisted(() => ({
   stringEmit: vi.fn(),
   faceMaskService: {
     ensurePlayable: vi.fn(async () => true),
-    isBlocked: vi.fn(() => false),
-    ensureQueued: vi.fn(async () => undefined),
+    isEntryBlocked: vi.fn(() => false),
+    ensureEntryQueued: vi.fn(async () => undefined),
   },
   streamState: {
     random: { PLAYBACK: true },
@@ -85,7 +85,7 @@ vi.mock("../../src/stream/sampleRateRandomize", () => ({
   randomRateForStream: vi.fn(() => 44100),
 }));
 
-import { execStream } from "../../src/stream/execStream";
+import { execStream, paStreamEmit } from "../../src/stream/execStream";
 
 const entry = () => ({
   source: "PLAYBACK",
@@ -105,7 +105,7 @@ describe("execStream face-mask gating", () => {
     mocks.getRandom.mockResolvedValue(entry());
     mocks.get.mockResolvedValue(entry());
     mocks.faceMaskService.ensurePlayable.mockResolvedValue(true);
-    mocks.faceMaskService.isBlocked.mockReturnValue(false);
+    mocks.faceMaskService.isEntryBlocked.mockReturnValue(false);
   });
 
   test("処理中の明示indexは再生しない", async () => {
@@ -121,24 +121,60 @@ describe("execStream face-mask gating", () => {
     );
   });
 
-  test("ランダム再生は処理中indexをスキップする", async () => {
-    mocks.faceMaskService.isBlocked.mockReturnValue(true);
+  test("ランダム再生は未処理entryをスキップする", async () => {
+    mocks.faceMaskService.isEntryBlocked.mockReturnValue(true);
 
     const played = await execStream("PLAYBACK", undefined, undefined, undefined, "target");
 
     expect(played).toBe(false);
     expect(mocks.streamEmit).not.toHaveBeenCalled();
-    expect(mocks.faceMaskService.ensureQueued).toHaveBeenCalledWith(5);
+    expect(mocks.faceMaskService.ensureEntryQueued).toHaveBeenCalledWith(
+      expect.objectContaining({ recordIndex: 5 }),
+    );
   });
 
-  test("連続再生は処理中indexをスキップする", async () => {
+  test("連続再生は未処理entryをスキップする", async () => {
     mocks.streamState.random.PLAYBACK = false;
-    mocks.faceMaskService.isBlocked.mockReturnValue(true);
+    mocks.faceMaskService.isEntryBlocked.mockReturnValue(true);
 
     const played = await execStream("PLAYBACK", undefined, undefined, undefined, "target");
 
     expect(played).toBe(false);
     expect(mocks.streamEmit).not.toHaveBeenCalled();
-    expect(mocks.faceMaskService.ensureQueued).toHaveBeenCalledWith(5);
+    expect(mocks.faceMaskService.ensureEntryQueued).toHaveBeenCalledWith(
+      expect.objectContaining({ recordIndex: 5 }),
+    );
+  });
+
+  test("recordIndexがreadyでも未処理entryは再生しない", async () => {
+    mocks.faceMaskService.ensurePlayable.mockResolvedValue(true);
+    mocks.faceMaskService.isEntryBlocked.mockReturnValue(true);
+    mocks.get.mockResolvedValue({ ...entry(), recordIndex: 7 });
+
+    const played = await execStream("PLAYBACK", undefined, undefined, 7, "target");
+
+    expect(played).toBe(false);
+    expect(mocks.streamEmit).not.toHaveBeenCalled();
+    expect(mocks.setRecordCursor).not.toHaveBeenCalled();
+    expect(mocks.faceMaskService.ensureEntryQueued).toHaveBeenCalledWith(
+      expect.objectContaining({ recordIndex: 7 }),
+    );
+    expect(mocks.stringEmit).toHaveBeenCalledWith(
+      "PLAYBACK 7: FACE MASK PROCESSING",
+      true,
+    );
+  });
+
+  test("PA再生も未処理entryをスキップする", async () => {
+    mocks.streamState.random.PLAYBACK = false;
+    mocks.faceMaskService.isEntryBlocked.mockReturnValue(true);
+
+    await paStreamEmit("PLAYBACK");
+
+    expect(mocks.streamEmit).not.toHaveBeenCalled();
+    expect(mocks.faceMaskService.ensureEntryQueued).toHaveBeenCalledWith(
+      expect.objectContaining({ recordIndex: 5 }),
+    );
+    expect(mocks.setIndex).toHaveBeenCalledWith("PLAYBACK", 0);
   });
 });

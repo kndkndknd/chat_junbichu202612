@@ -7,11 +7,15 @@ import type {
 
 export class FaceMaskSidecarError extends Error {
   readonly code: string;
+  // 413（サイズ超過）/ 422（デコード不能など）は画像固有の恒久エラー。
+  // 400/401/403/415などは設定・リクエスト不整合の可能性があるため再試行する。
+  readonly permanent: boolean;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, permanent = false) {
     super(message);
     this.name = "FaceMaskSidecarError";
     this.code = code;
+    this.permanent = permanent;
   }
 }
 
@@ -78,10 +82,30 @@ export class FaceMaskSidecarClient {
         },
       );
     } catch (error) {
-      const message = axios.isAxiosError(error)
-        ? `${error.code ?? "HTTP_ERROR"}: ${error.message}`
-        : "sidecar request failed";
-      throw new FaceMaskSidecarError("SIDECAR_UNAVAILABLE", message);
+      if (!axios.isAxiosError(error)) {
+        throw new FaceMaskSidecarError(
+          "SIDECAR_UNAVAILABLE",
+          "sidecar request failed",
+        );
+      }
+      const status = error.response?.status;
+      const responseData = error.response?.data;
+      const bodyError =
+        isRecord(responseData) && isRecord(responseData.error)
+          ? responseData.error
+          : null;
+      const code =
+        typeof bodyError?.code === "string"
+          ? bodyError.code
+          : status !== undefined && status >= 400 && status < 500
+            ? "SIDECAR_REQUEST_REJECTED"
+            : "SIDECAR_UNAVAILABLE";
+      const message =
+        typeof bodyError?.message === "string"
+          ? bodyError.message
+          : `${error.code ?? "HTTP_ERROR"}: ${error.message}`;
+      const permanent = status === 413 || status === 422;
+      throw new FaceMaskSidecarError(code, message, permanent);
     }
 
     const data: unknown = response.data;

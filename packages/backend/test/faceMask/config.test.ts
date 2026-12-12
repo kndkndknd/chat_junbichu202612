@@ -34,4 +34,16 @@ describe("loadFaceMaskConfig", () => {
     expect(config.statusRetention).toBe(200);
     expect(config.backfillBatch).toBe(100);
   });
+
+  test("JPEG品質は1〜100にclampする", () => {
+    expect(
+      loadFaceMaskConfig({ FACE_MASK_JPEG_QUALITY: "150" }).jpegQuality,
+    ).toBe(100);
+    expect(
+      loadFaceMaskConfig({ FACE_MASK_JPEG_QUALITY: "1" }).jpegQuality,
+    ).toBe(1);
+    expect(
+      loadFaceMaskConfig({ FACE_MASK_JPEG_QUALITY: "0" }).jpegQuality,
+    ).toBe(90);
+  });
 });

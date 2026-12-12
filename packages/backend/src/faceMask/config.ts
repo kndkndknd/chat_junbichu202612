@@ -47,7 +47,10 @@ export const loadFaceMaskConfig = (
   settleMs: parsePositiveInteger(env.FACE_MASK_SETTLE_MS, 3_000),
   maxWaitMs: parsePositiveInteger(env.FACE_MASK_MAX_WAIT_MS, 60 * 60 * 1000),
   retryDelayMs: parsePositiveInteger(env.FACE_MASK_RETRY_DELAY_MS, 30_000),
-  jpegQuality: parsePositiveInteger(env.FACE_MASK_JPEG_QUALITY, 90),
+  jpegQuality: Math.min(
+    100,
+    Math.max(1, parsePositiveInteger(env.FACE_MASK_JPEG_QUALITY, 90)),
+  ),
   upperArchInset: Math.min(
     0.45,
     Math.max(0, parseNumber(env.FACE_MASK_UPPER_ARCH_INSET, 0.2)),

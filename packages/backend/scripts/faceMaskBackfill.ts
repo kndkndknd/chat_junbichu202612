@@ -25,7 +25,10 @@ if (fs.existsSync(dotenvPath)) {
 
 import { closeMongo, getMongoDb } from "../src/mongo/client";
 import { loadFaceMaskConfig } from "../src/faceMask/config";
-import { FaceMaskSidecarClient } from "../src/faceMask/sidecarClient";
+import {
+  FaceMaskSidecarClient,
+  FaceMaskSidecarError,
+} from "../src/faceMask/sidecarClient";
 import type { FaceMaskSidecarResult } from "../src/faceMask/types";
 
 const JPEG_PREFIX = "data:image/jpeg;base64,";
@@ -199,6 +202,7 @@ const main = async (): Promise<void> => {
     let result: FaceMaskSidecarResult | null = null;
     let rotation: 0 | 90 | 270 = candidates[0];
     let lastError = "";
+    let permanentError = false;
     try {
       for (const candidate of candidates) {
         rotation = candidate;
@@ -206,15 +210,26 @@ const main = async (): Promise<void> => {
           base64,
           rotation: candidate,
           requestId: `mongo-${String(doc._id)}-${candidate}`,
+          upperArchInset: config.upperArchInset,
+          jpegQuality: config.jpegQuality,
         });
         if (result.facesDetected > 0 || candidates.length === 1) break;
       }
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
+      permanentError =
+        error instanceof FaceMaskSidecarError && error.permanent;
       result = null;
     }
 
     if (!result) {
+      if (!permanentError) {
+        // 一時的なsidecar障害で大量のfailedを作らない。未処理のまま終了し、
+        // 再実行時は処理済みドキュメントから再開する。
+        throw new Error(
+          `[faceMaskBackfill] sidecar unavailable; stopped before _id=${String(doc._id)}: ${lastError}`,
+        );
+      }
       failed += 1;
       console.error(
         `[faceMaskBackfill] failed _id=${String(doc._id)}: ${lastError}`,
@@ -227,21 +242,41 @@ const main = async (): Promise<void> => {
         faceMaskRotation: rotation,
       };
       await col.updateOne({ _id: doc._id }, { $set: set });
-    } else if (result.facesDetected > 0 && result.masked && result.imageBase64) {
-      masked += 1;
-      await col.updateOne(
-        { _id: doc._id },
-        {
-          $set: {
-            video: `${JPEG_PREFIX}${result.imageBase64}`,
-            faceMasked: true,
-            faceMaskStatus: "masked",
-            faceMaskedAt: new Date(),
-            faceMaskVersion: 1,
-            faceMaskRotation: rotation,
+    } else if (result.facesDetected > 0) {
+      if (!result.masked || !result.imageBase64) {
+        // 顔を検出したのにマスク画像がない場合はno_faceにしない。
+        failed += 1;
+        console.error(
+          `[faceMaskBackfill] detected face without mask _id=${String(doc._id)}`,
+        );
+        await col.updateOne(
+          { _id: doc._id },
+          {
+            $set: {
+              faceMasked: false,
+              faceMaskStatus: "failed",
+              faceMaskedAt: new Date(),
+              faceMaskVersion: 1,
+              faceMaskRotation: rotation,
+            },
           },
-        },
-      );
+        );
+      } else {
+        masked += 1;
+        await col.updateOne(
+          { _id: doc._id },
+          {
+            $set: {
+              video: `${JPEG_PREFIX}${result.imageBase64}`,
+              faceMasked: true,
+              faceMaskStatus: "masked",
+              faceMaskedAt: new Date(),
+              faceMaskVersion: 1,
+              faceMaskRotation: rotation,
+            },
+          },
+        );
+      }
     } else {
       noFace += 1;
       await col.updateOne(

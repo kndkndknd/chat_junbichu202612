@@ -55,13 +55,11 @@ export const execStream = async (
       if (!entry) return null;
       if (
         source !== "PLAYBACK" ||
-        !faceMaskService.isBlocked(entry.recordIndex)
+        !faceMaskService.isEntryBlocked(entry)
       ) {
         return entry;
       }
-      if (entry.recordIndex !== undefined) {
-        void faceMaskService.ensureQueued(entry.recordIndex);
-      }
+      void faceMaskService.ensureEntryQueued(entry);
     }
     return null;
   };
@@ -74,14 +72,12 @@ export const execStream = async (
       if (!entry) continue;
       if (
         source !== "PLAYBACK" ||
-        !faceMaskService.isBlocked(entry.recordIndex)
+        !faceMaskService.isEntryBlocked(entry)
       ) {
         await streamsRedis.setIndex(source, (pos + 1) % buffLen);
         return entry;
       }
-      if (entry.recordIndex !== undefined) {
-        void faceMaskService.ensureQueued(entry.recordIndex);
-      }
+      void faceMaskService.ensureEntryQueued(entry);
     }
     return null;
   };
@@ -122,12 +118,22 @@ export const execStream = async (
                 : (await streamsRedis.getRecordCursor(source, index)) %
                   positions.length;
             const pos = positions[ordinal];
+            const entry = await streamsRedis.get(source, pos);
+            // recordIndexの状態がreadyでも、処理完了後に届いた遅延チャンクは
+            // エントリ自身が未処理のため再生しない。
+            if (
+              source === "PLAYBACK" &&
+              faceMaskService.isEntryBlocked(entry)
+            ) {
+              void faceMaskService.ensureEntryQueued(entry);
+              stringEmit(`PLAYBACK ${index}: FACE MASK PROCESSING`, true);
+              return false;
+            }
             await streamsRedis.setRecordCursor(
               source,
               index,
               (ordinal + 1) % positions.length,
             );
-            const entry = await streamsRedis.get(source, pos);
             const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;
             buff = {
               source: source,
@@ -145,11 +151,9 @@ export const execStream = async (
           if (closest !== null) {
             if (
               source === "PLAYBACK" &&
-              faceMaskService.isBlocked(closest.entry.recordIndex)
+              faceMaskService.isEntryBlocked(closest.entry)
             ) {
-              if (closest.entry.recordIndex !== undefined) {
-                void faceMaskService.ensureQueued(closest.entry.recordIndex);
-              }
+              void faceMaskService.ensureEntryQueued(closest.entry);
             } else {
               await streamsRedis.setIndex(source, closest.firstIndex);
               const bufferSize = closest.entry.bufferSize ?? streamState.basisBufferSize;
@@ -304,10 +308,11 @@ export const paStreamEmit = async (
       if (!streamState.random[source]) {
         const index = await streamsRedis.getIndex(source);
         const entry = index < buffLen ? await streamsRedis.get(source, index) : null;
-        if (source === "PLAYBACK" && faceMaskService.isBlocked(entry?.recordIndex)) {
-          if (entry?.recordIndex !== undefined) {
-            void faceMaskService.ensureQueued(entry.recordIndex);
-          }
+        if (
+          source === "PLAYBACK" &&
+          faceMaskService.isEntryBlocked(entry)
+        ) {
+          void faceMaskService.ensureEntryQueued(entry);
           if (index < buffLen - 1) {
             await streamsRedis.incrementIndex(source);
           } else {
@@ -331,10 +336,11 @@ export const paStreamEmit = async (
         console.log("index:", await streamsRedis.getIndex(source));
       } else {
         const entry = await streamsRedis.getRandom(source);
-        if (source === "PLAYBACK" && faceMaskService.isBlocked(entry?.recordIndex)) {
-          if (entry?.recordIndex !== undefined) {
-            void faceMaskService.ensureQueued(entry.recordIndex);
-          }
+        if (
+          source === "PLAYBACK" &&
+          faceMaskService.isEntryBlocked(entry)
+        ) {
+          void faceMaskService.ensureEntryQueued(entry);
           return;
         }
         const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;

@@ -6,6 +6,7 @@ import { clientState, cmdState, sampleRateState, glitchState, currentState, bpmS
 import { wholeCmdEmit } from "../socket/ioEmit";
 import { gridTimeoutVal } from "./gridTimeoutVal";
 import { randomRateForStream } from "./sampleRateRandomize";
+import { faceMaskService } from "../faceMask";
 
 export const wholeEmit = async () => {
   if (!currentState.WHOLE) {
@@ -24,7 +25,36 @@ export const wholeEmit = async () => {
     wholeParams.targetArr.push("CHAT");
   }
 
-  const targetCmd = wholeParams.targetArr[Math.floor(Math.random() * wholeParams.targetArr.length)];
+  // PLAYBACKは白抜き済みのフレームだけを選ぶ。処理中・未処理しかない場合は
+  // 映像を出さず、別のターゲットへ回す。
+  const pickPlayablePlayback = async (): Promise<
+    Awaited<ReturnType<typeof streamsRedis.getRandom>>
+  > => {
+    for (let i = 0; i < 10; i++) {
+      const entry = await streamsRedis.getRandom("PLAYBACK");
+      if (!entry) return null;
+      if (!faceMaskService.isEntryBlocked(entry)) return entry;
+      void faceMaskService.ensureEntryQueued(entry);
+    }
+    return null;
+  };
+
+  const candidates = [...wholeParams.targetArr];
+  let targetCmd = "";
+  let playbackEntry: Awaited<ReturnType<typeof streamsRedis.getRandom>> = null;
+  while (candidates.length > 0) {
+    const candidate = candidates.splice(
+      Math.floor(Math.random() * candidates.length),
+      1,
+    )[0];
+    if (candidate === "PLAYBACK") {
+      playbackEntry = await pickPlayablePlayback();
+      if (!playbackEntry) continue;
+    }
+    targetCmd = candidate;
+    break;
+  }
+
   let option: wholeCmdOption;
   if (targetCmd === "SINEWAVE") {
     option = {
@@ -43,9 +73,12 @@ export const wholeEmit = async () => {
     };
   } else if (streamList.includes(targetCmd)) {
     const buffLen = await streamsRedis.getLength(targetCmd);
-    const entry = (targetCmd !== "EMPTY" && buffLen > 0)
-      ? await streamsRedis.getRandom(targetCmd)
-      : null;
+    const entry =
+      targetCmd === "PLAYBACK"
+        ? playbackEntry
+        : targetCmd !== "EMPTY" && buffLen > 0
+          ? await streamsRedis.getRandom(targetCmd)
+          : null;
     const audio = entry?.audio ?? genEmptyBuff();
     const video = entry?.video;
     const bufferSize = entry?.bufferSize ?? 8192;

@@ -4,6 +4,7 @@ import {
   FaceMaskService,
   type FaceMaskBackfillRunner,
 } from "../../src/faceMask/service";
+import { FaceMaskSidecarError } from "../../src/faceMask/sidecarClient";
 import type { FaceMaskRecordStatus } from "../../src/faceMask/types";
 import type { RecordStreamEntry } from "../../src/redis/streamsRedis";
 
@@ -73,6 +74,11 @@ const makeService = (
     updateVideo?: ReturnType<typeof vi.fn>;
     backfill?: FaceMaskBackfillRunner;
     health?: () => Promise<boolean>;
+    loadAll?: () => Promise<FaceMaskRecordStatus[]>;
+    getEntries?: (
+      name: string,
+      recordIndex: number,
+    ) => Promise<RecordStreamEntry[]>;
   } = {},
 ) => {
   const sidecarMask =
@@ -86,8 +92,13 @@ const makeService = (
     }));
   const updateVideo =
     options.updateVideo ?? vi.fn(async () => "updated" as const);
+  const getEntries =
+    options.getEntries ??
+    vi.fn(async () => options.entries ?? [makeEntry()]);
   const statusRepository = {
-    loadAll: vi.fn(async () => options.statuses ?? []),
+    loadAll: vi.fn(
+      options.loadAll ?? (async () => options.statuses ?? []),
+    ),
     save: vi.fn(async () => undefined),
     remove: vi.fn(async () => undefined),
   };
@@ -95,12 +106,12 @@ const makeService = (
     config: makeConfig(options.config),
     statusRepository,
     sidecar: { mask: sidecarMask },
-    getEntries: vi.fn(async () => options.entries ?? [makeEntry()]),
+    getEntries,
     updateVideo,
     backfill: options.backfill,
     health: options.health,
   });
-  return { service, sidecarMask, updateVideo, statusRepository };
+  return { service, sidecarMask, updateVideo, statusRepository, getEntries };
 };
 
 describe("FaceMaskService", () => {
@@ -193,6 +204,7 @@ describe("FaceMaskService", () => {
 
   test("状態がないrecordIndexはensurePlayableでキューに積む", async () => {
     const { service } = makeService({ entries: [] });
+    await service.init();
 
     const playable = await service.ensurePlayable(9);
 
@@ -200,6 +212,26 @@ describe("FaceMaskService", () => {
     await wait(20);
     expect(service.getStatus(9)?.status).toBe("ready");
     expect(service.isBlocked(9)).toBe(false);
+  });
+
+  test("status load完了前は未処理indexを即キューに積まない", async () => {
+    let resolveLoad!: (statuses: FaceMaskRecordStatus[]) => void;
+    const loading = new Promise<FaceMaskRecordStatus[]>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const { service, getEntries } = makeService({
+      loadAll: () => loading,
+    });
+
+    const initPromise = service.init();
+    const playable = await service.ensurePlayable(9);
+
+    expect(playable).toBe(false);
+    expect(getEntries).not.toHaveBeenCalled();
+    expect(service.getStatus(9)).toBeNull();
+
+    resolveLoad([]);
+    await initPromise;
   });
 
   test("sidecarエラーはmaxWaitまで再試行し、最後はfailedで再生可能にする", async () => {
@@ -315,5 +347,230 @@ describe("FaceMaskService", () => {
     await wait(20);
 
     expect(backfill.runBatch).not.toHaveBeenCalled();
+  });
+
+  test("録画中のrecordIndexはensureEntryQueuedで即処理しない", async () => {
+    const { service, sidecarMask } = makeService({
+      config: { settleMs: 10_000 },
+    });
+
+    await service.beginRecording(1);
+    await service.ensureEntryQueued({
+      recordIndex: 1,
+      faceMaskStatus: undefined,
+    });
+    await wait(20);
+
+    expect(service.getStatus(1)?.status).toBe("recording");
+    expect(sidecarMask).not.toHaveBeenCalled();
+    expect(
+      service.isEntryBlocked({ recordIndex: 1, faceMaskStatus: undefined }),
+    ).toBe(true);
+  });
+
+  test("readyでも未処理エントリはブロックし、再処理する", async () => {
+    const maskedEntry = makeEntry({ faceMaskStatus: "masked" }, 0);
+    const rawEntry = makeEntry({ faceMaskStatus: undefined }, 1);
+    const { service, sidecarMask, updateVideo } = makeService({
+      statuses: [makeStatus(1, "ready")],
+      entries: [maskedEntry, rawEntry],
+    });
+
+    await service.init();
+
+    expect(service.isEntryBlocked(maskedEntry.entry)).toBe(false);
+    expect(service.isEntryBlocked(rawEntry.entry)).toBe(true);
+
+    await service.ensureEntryQueued(rawEntry.entry);
+    await wait(20);
+
+    expect(sidecarMask).toHaveBeenCalledTimes(1);
+    expect(updateVideo).toHaveBeenCalledWith(
+      "PLAYBACK",
+      1,
+      expect.objectContaining({ recordIndex: 1 }),
+      "data:image/jpeg;base64,BBBB",
+      "masked",
+    );
+  });
+
+  test("処理済み録画にチャンクが届いたらpendingへ戻す", async () => {
+    const { service } = makeService({
+      config: { settleMs: 10_000 },
+      statuses: [makeStatus(1, "ready")],
+    });
+
+    await service.init();
+    expect(service.getStatus(1)?.status).toBe("ready");
+
+    service.markChunkIncoming(1);
+
+    expect(service.getStatus(1)?.status).toBe("pending");
+    expect(service.isEntryBlocked(makeEntry().entry)).toBe(true);
+  });
+
+  test("起動時のrecording状態は即処理せずsettleに任せる", async () => {
+    const { service, sidecarMask } = makeService({
+      config: { settleMs: 10_000 },
+      statuses: [makeStatus(1, "recording")],
+    });
+
+    await service.init();
+    await wait(20);
+
+    expect(service.getStatus(1)?.status).toBe("recording");
+    expect(sidecarMask).not.toHaveBeenCalled();
+  });
+
+  test("initのload中に始まった録画を古い状態で上書きしない", async () => {
+    let resolveLoad!: (statuses: FaceMaskRecordStatus[]) => void;
+    const loading = new Promise<FaceMaskRecordStatus[]>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const { service } = makeService({ loadAll: () => loading });
+
+    const initPromise = service.init();
+    await service.beginRecording(5);
+    resolveLoad([makeStatus(5, "ready")]);
+    await initPromise;
+
+    expect(service.getStatus(5)?.status).toBe("recording");
+  });
+
+  test("顔検出なのにmasked=falseならno_faceにせずfailedにする", async () => {
+    const mask = vi.fn(async () => ({
+      facesDetected: 1,
+      masked: false,
+      rotationUsed: 0,
+      processingMs: 1,
+    }));
+    const { service, updateVideo } = makeService({ mask });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(30);
+
+    expect(mask).toHaveBeenCalledTimes(1);
+    expect(updateVideo).toHaveBeenCalledWith(
+      "PLAYBACK",
+      0,
+      expect.objectContaining({ recordIndex: 1 }),
+      JPEG,
+      "failed",
+    );
+    expect(service.getStatus(1)?.status).toBe("failed");
+  });
+
+  test("sidecarの恒久エラーは再試行せずfailedにする", async () => {
+    const mask = vi.fn(async () => {
+      throw new FaceMaskSidecarError("DECODE_FAILED", "bad image", true);
+    });
+    const { service, updateVideo } = makeService({
+      config: { retryDelayMs: 5 },
+      mask,
+    });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(30);
+
+    expect(mask).toHaveBeenCalledTimes(1);
+    expect(updateVideo).toHaveBeenCalledWith(
+      "PLAYBACK",
+      0,
+      expect.objectContaining({ recordIndex: 1 }),
+      JPEG,
+      "failed",
+    );
+    expect(service.getStatus(1)?.status).toBe("failed");
+  });
+
+  test("getEntriesが失敗し続けてもmaxWaitでfailedにする", async () => {
+    const getEntries = vi.fn(async () => {
+      throw new Error("redis down");
+    });
+    const { service } = makeService({
+      config: { maxWaitMs: 20, retryDelayMs: 5 },
+      getEntries,
+    });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(80);
+
+    expect(getEntries.mock.calls.length).toBeGreaterThan(1);
+    expect(service.getStatus(1)?.status).toBe("failed");
+    expect(service.isBlocked(1)).toBe(false);
+  });
+
+  test("startedAtが古いpendingはsidecarを呼ばずfail-openする", async () => {
+    const status = {
+      ...makeStatus(1, "pending"),
+      startedAt: Date.now() - 120_000,
+    };
+    const { service, sidecarMask, updateVideo } = makeService({
+      config: { maxWaitMs: 60_000 },
+      statuses: [status],
+    });
+
+    await service.init();
+    await wait(20);
+
+    expect(sidecarMask).not.toHaveBeenCalled();
+    expect(updateVideo).toHaveBeenCalledWith(
+      "PLAYBACK",
+      0,
+      expect.objectContaining({ recordIndex: 1 }),
+      JPEG,
+      "failed",
+    );
+    expect(service.getStatus(1)?.status).toBe("failed");
+  });
+
+  test("古い録画は前フレームの回転にかかわらず各フレームで0度から試す", async () => {
+    const mask = vi
+      .fn()
+      .mockResolvedValueOnce({
+        facesDetected: 0,
+        masked: false,
+        rotationUsed: 0,
+        processingMs: 1,
+      })
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: false,
+        rotationUsed: 90,
+        processingMs: 1,
+      })
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: true,
+        imageBase64: "CCCC",
+        rotationUsed: 90,
+        processingMs: 1,
+      })
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: true,
+        imageBase64: "DDDD",
+        rotationUsed: 0,
+        processingMs: 1,
+      });
+    const entries = [
+      makeEntry({ faceRotation: undefined }, 0),
+      makeEntry({ faceRotation: undefined }, 1),
+    ];
+    const { service, updateVideo } = makeService({ entries, mask });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(30);
+
+    expect(mask).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({ rotation: 0 }),
+    );
+    expect(updateVideo).toHaveBeenCalledTimes(2);
+    expect(service.getStatus(1)?.status).toBe("ready");
   });
 });
