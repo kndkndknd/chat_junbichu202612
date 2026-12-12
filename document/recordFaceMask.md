@@ -221,11 +221,13 @@ sidecarを分離する理由:
 | `recording` | RECORD中。チャンクを受信中 | 不可 |
 | `pending` | 処理待ち。ジョブキューに入っている | 不可 |
 | `processing` | sidecarで白抜き中 | 不可 |
-| `ready` | 処理完了。顔0件・一部失敗を含む | 可 |
-| `failed` | 復旧不能。fail-openで元画像を残した | 可（手動リトライ可） |
+| `ready` | 処理完了。顔0件・不正フレームなど一部失敗を含む | 可 |
+| `failed` | 恒久エラーまたは `FACE_MASK_MAX_WAIT_MS` 超過。fail-openで元画像を残した | 可（手動リトライ可） |
 
 `ready` と `failed` の違いは運用上の意味だけ。
 どちらも「処理は終わったので再生してよい」状態とする。
+ただし、どちらの状態でもエントリ自身の `faceMaskStatus` が
+`masked` / `no_face` / `failed` でないフレームは再生しない。
 
 ### 5.2 Redisキー
 
@@ -274,8 +276,9 @@ recordEmit(index)
        ▼
      processing
        │ 全フレーム処理
-       ├─ 成功/顔0件/一部失敗 ──> ready
-       └─ sidecar停止など ──────> failed（MAX_WAIT_MS後、fail-open）
+       ├─ 成功/顔0件/不正フレーム ──> ready
+       ├─ 413/422 ─────────> failed（恒久エラー、即fail-open）
+       └─ sidecar停止など ────────> failed（MAX_WAIT_MS後、fail-open）
 ```
 
 - `recording` は `recordEmit` の時点で立てる。RECORD要求が来たのに
@@ -283,6 +286,8 @@ recordEmit(index)
 - `STOP` / `cancelRecordWindow` で途中終了した場合も、存在するフレームを
   `pending` にして処理する。
 - 新しいRECORDが始まっても、前のindexの状態は独立して進む。
+- `FACE_MASK_MAX_WAIT_MS` は処理ループ中にも確認する。超過時は残りの
+  未処理フレームを `failed` にして即fail-openする。
 
 ### 5.4 再生経路ごとの扱い
 
@@ -300,11 +305,13 @@ PLAYBACK 43
   → status[43] がない（未処理の過去録画）
   → 処理キューに積んで pending にする
   → 再生しない
-  → 入力端末へ "PLAYBACK 43: FACE MASK QUEUED" を返す
+  → 入力端末へ "PLAYBACK 43: FACE MASK PROCESSING" を返す
 
 PLAYBACK 44
   → status[44] が ready / failed
-  → 通常どおり再生する
+  → エントリの faceMaskStatus も terminal なら通常どおり再生する
+  → 未処理エントリ（処理完了後の遅延チャンク）が残っていれば
+     その index を再キューし、再生しない
 ```
 
 - `currentState.stream.PLAYBACK` を立てない。
@@ -322,19 +329,33 @@ PLAYBACK 44
   今回は再生しない。次回以降の選択で `ready` になっていれば再生する。
 - 全候補がブロック中／未処理なら `NO BUFFER` を返す。
 - `streamsRedis.getRandom()` にフィルタ付きの新しいメソッドを追加する。
+- recordIndexの状態が `ready` でも、エントリ自身の `faceMaskStatus` が
+  terminal でなければ再生しない（遅延チャンク対策）。
 
 #### 連続PLAYBACK
 
 `streams:PLAYBACK:index` のカーソルがブロック中／未処理の位置に来たら、
 そのindexをキューに積み、次の再生可能な位置まで進める。
 一周しても全部ブロック中／未処理なら再生しない。
+候補判定は recordIndex の状態に加えて、エントリの `faceMaskStatus` も見る。
 
 #### timestamp指定・PA
 
-- `findClosestByTimestamp()` の結果がブロック中なら、次に近い
-  再生可能なエントリを探す。
+- `findClosestByTimestamp()` の結果がブロック中なら、そのindexをキューに積み、
+  連続再生のフォールバックで次の再生可能なエントリを探す。
 - `paStreamEmit` も同じフィルタを通す。
 - `EMPTY` は対象外。
+
+#### WHOLE
+
+`wholeEmit` は `streamList` からランダムにターゲットを選ぶため、
+`PLAYBACK` が選ばれる経路がある。
+
+- `PLAYBACK` を選んだ場合は `faceMaskService.isEntryBlocked()` を通した
+  フレームだけを使う。
+- 白抜き済みフレームが1件も選べない場合は、`PLAYBACK` を映像として
+  送出せず、別のターゲットへ回す。
+- 全ターゲットが使えない場合は既存の sinewave フォールバックへ落とす。
 
 #### `faceDetectScenario` との関係
 
@@ -349,12 +370,22 @@ PLAYBACK 44
 ### 5.5 復旧
 
 - バックエンド起動時に `facemask:PLAYBACK:status` を読み込む。
-- `recording` / `processing` が残っていたら `pending` に戻して再キューする。
+  sidecar health確認より先に読み込み、起動直後の再生判定が
+  「状態なし」になる時間を最小化する。
+- load中に `beginRecording` / `noteChunk` が更新した状態は上書きしない。
+- status load完了前は、状態がないindexを再処理キューへ積まない。
+  起動直後に別プロセスの録画を処理してしまうのを防ぐ。
+- status loadに失敗した場合は、以降はオンデマンド処理を許可する。
+  ストリーム初期化に失敗した場合も app.ts の catch から init を試す。
+- `recording` は即 `pending` にせず、通常の settle に任せる。
+  遅延チャンクが来ればタイマーが延長され、途絶えれば処理される。
+- `pending` / `processing` が残っていたら `pending` に戻して再キューする。
 - Redisが空でもMongoに未処理データがあれば、バックフィルキューへ入れる。
 - 日次Redis FLUSHやプロセス再起動で状態が消えた場合は、
   Redis/Mongoの未処理エントリから状態を再構築する。
 - 二重起動を避けるため、録画index単位のRedisロック
-  `facemask:PLAYBACK:lock:<index>`（`SET NX PX`）を使う。
+  `facemask:PLAYBACK:lock:<index>`（`SET NX PX`）が必要。
+  現状は pm2 fork 1プロセス前提で未実装。CLIを同時実行する場合は注意する。
 
 ---
 
@@ -400,10 +431,16 @@ await streamsRedis.push("PLAYBACK", {
 
 - `faceRotation` は `0 | 90 | 270`。
 - クライアント側から送られた値は使わず、サーバの `clientState` を正とする。
+- push前に `faceMaskService.markChunkIncoming(index)` を呼び、処理済みの
+  indexへ遅延チャンクが届いた場合は先に `pending` へ戻す。
+  pushから `noteChunk` までの間に未処理JPEGが再生されるのを防ぐ。
 - push完了後に `faceMaskService.noteChunk("PLAYBACK", index)` を呼び、
   `lastChunkAt` を更新する。
 - 既に `ready` のindexに遅れてチャンクが届いた場合は、
   再度 `pending` にして未処理フレームを処理する（全端末録画の遅延対策）。
+- 再生時は recordIndex の状態だけでなく、各エントリの `faceMaskStatus` が
+  terminal かどうかも確認する。遅延チャンクは `faceMaskStatus` を持たないため、
+  再生されず再処理キューへ回る。
 
 ### 6.3 デバウンス
 
@@ -415,6 +452,8 @@ await streamsRedis.push("PLAYBACK", {
   「最後の1件から3秒」で完了とみなす。
 - 3秒では足りない環境では設定で伸ばせる。
 - `STOP` や保険タイマーで終了した場合も、最後のチャンクから測る。
+- 30チャンク到達時も `recordChunkReceived` が `finishRecording` を呼び、
+  settleを予約する。
 
 ### 6.4 ジョブ
 
@@ -428,6 +467,7 @@ await streamsRedis.push("PLAYBACK", {
    b. video の Data URL を検証
    c. sidecar /v1/mask へ送信
    d. facesDetected > 0 なら
+        - masked=true と imageBase64 が揃っていることを確認
         - 返却Base64に data:image/jpeg;base64, を付与
         - Lua CAS で video を LSET
         - faceMaskStatus = masked
@@ -435,14 +475,17 @@ await streamsRedis.push("PLAYBACK", {
         - video を変更しない
         - faceMaskStatus = no_face
       sidecarエラーなら
-        - video を変更しない
-        - faceMaskStatus = failed
-4. 全フレーム終了
-5. status = ready（failedCount > 0 でも fail-open で ready）
+        - 413/422 は恒久エラーとして即 failed
+        - 5xx・接続エラーは MAX_WAIT_MS まで再試行
+        - 顔検出あり/masked=false も no_face にせず failed
+4. 全フレーム終了（ループ中に MAX_WAIT_MS を超えたら残りを failed）
+5. status = ready / failed（どちらも fail-open で再生可能）
 ```
 
 - 1フレームの失敗で全体を止めない。失敗フレームは元画像のまま。
 - システム的な失敗（sidecar停止、Redis/Mongo接続断）はリトライする。
+- `getEntriesByRecordIndex` の失敗も `FACE_MASK_MAX_WAIT_MS` で打ち切り、
+  `failed` にして再生を許可する。
 - リトライ上限を超えたら `failed` にし、再生を許可する。
 - 手動リトライAPI/CLIで `failed` を再処理できる。
 
@@ -452,9 +495,13 @@ await streamsRedis.push("PLAYBACK", {
 
 - 顔0件: 元の `video` を維持。`faceMaskStatus = "no_face"`。
 - 検出エラー: 元の `video` を維持。`faceMaskStatus = "failed"`。
-- sidecar停止: `FACE_MASK_MAX_WAIT_MS`（既定60分）まで再試行。
-  超えたら `failed` にして再生を許可する。
-- 上記いずれも `status = ready` にし、PLAYBACKをブロックし続けない。
+- 顔検出あり/masked=false: 元の `video` を維持。
+  `faceMaskStatus = "failed"`、record status = `failed`。
+- sidecarの413/422: 即 `failed`（同じ入力の再試行はしない）。
+- sidecar停止・5xx・接続エラー: `FACE_MASK_MAX_WAIT_MS`（既定60分）まで
+  再試行。超えたら `failed` にして再生を許可する。
+- 恒久エラー・MAX_WAIT超過の場合は `status = failed`、それ以外は `ready`。
+  どちらもPLAYBACKをブロックし続けない。
 
 匿名化の完全保証はできない。横顔・極小顔・マスク着用などは
 見逃す可能性がある。音声は対象外で、声はそのまま残る。
@@ -619,13 +666,15 @@ MediaPipe Face Landmarkerの478ランドマークから顔領域を作る。
 
 過去録画:
 
-- `faceRotation` がないため、まず0度で検出する。
+- `faceRotation` がないため、各フレームで必ず0度から検出する。
 - 顔が取れない場合だけ90度・270度を試す（`rotationSource = "auto"`）。
+  前フレームで採用した角度は候補の試行順にだけ使い、0度の試行は省略しない。
+  誤検出1回で以降の実顔を見逃すのを防ぐため。
 - 顔数だけで向きを選ぶと誤検出することをスパイクで確認したため、
   新しい録画は必ず `faceRotation` を使う。
-- 誤判定に備え、CLI/APIで `rotation` を手動指定できるようにする
-  （`rotationSource = "manual"`）。
-- 採用した向きを `faceMaskRotation` としてMongo/statusに保存する。
+- 採用した向きを status / `faceMaskRotation` として保存する。
+- 手動で回転を上書きするAPIは未実装。MongoバックフィルCLIの
+  `--rotation 90` は指定できる。
 
 回転の実装:
 
@@ -771,25 +820,26 @@ pnpm -F backend exec tsx scripts/faceMaskBackfill.ts --dry-run --limit 100
 pnpm -F backend exec tsx scripts/faceMaskBackfill.ts --apply
 ```
 
-オプション案:
+オプション:
 
 - `--record-index 42`
 - `--since 2026-01-01`
 - `--limit 1000`
 - `--rotation 90`（自動判定の上書き）
-- `--newest-first` / `--oldest-first`
+- `--retry-failed`
 - `--sleep-ms 0`
 
 処理:
 
 1. `PLAYBACK` から `faceMaskStatus` が `masked` / `no_face` / `failed` 以外の
-   ドキュメントを検索する（旧データは `faceMasked != true` も条件に含める）。
+   ドキュメントを検索する。
    `--retry-failed` 指定時は `failed` も対象にする。
-2. `recordIndex` 単位にグループ化する。
-3. `faceMaskStatus` を `processing` にして再生をブロックする。
-4. 各 `video` をsidecarで処理し、`_id` 単位で `$set` する。
-5. 完了したら `ready` にする。
-6. `recordIndex` がない古いドキュメントは個別に処理する。
+2. 文書単位で `video` をsidecarで処理し、`_id` 単位で `$set` する。
+   `recordIndex` 単位のMongo status collectionは未実装で、進捗はログ/CLIで確認する。
+3. 413/422 の恒久エラーは `failed` にして次の文書へ進む。
+4. 5xx・接続エラーは処理を中断し、未処理のまま終了する。
+   再実行時は処理済みドキュメントをスキップして再開する。
+5. `recordIndex` がない古いドキュメントも個別に処理する。
    この場合は録画単位の再生ブロックができない。
 
 バックフィルの実行方法:
@@ -801,7 +851,9 @@ pnpm -F backend exec tsx scripts/faceMaskBackfill.ts --apply
 
 起動時バックフィルはsidecarのhealth確認が成功したときだけ開始する。
 新規RECORDのキューがある間はバッチの途中でも停止し、キューを優先する。
-sidecarエラー時は未処理ドキュメントを変更せず、次回起動時に再試行する。
+sidecarの一時障害時は未処理ドキュメントを変更せず、次回起動時に再試行する。
+恒久エラーのドキュメントだけ `failed` として次へ進む。
+CLIも `FACE_MASK_UPPER_ARCH_INSET` / `FACE_MASK_JPEG_QUALITY` をsidecarへ渡す。
 まず `--dry-run` で実際の件数と `video` サイズを測る。
 
 ### 9.1 想定規模
@@ -939,8 +991,8 @@ face-mask:
 | `FACE_MASK_RETRY_DELAY_MS` | `30000` | sidecar失敗時の再試行間隔 |
 | `FACE_MASK_MAX_FACES` | `8` | 1画像あたりの最大顔数（sidecar環境変数） |
 | `FACE_MASK_MIN_CONFIDENCE` | `0.5` | 顔検出の最低信頼度（sidecar環境変数） |
-| `FACE_MASK_JPEG_QUALITY` | `90` | 出力JPEG品質 |
-| `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量 |
+| `FACE_MASK_JPEG_QUALITY` | `90` | 出力JPEG品質（1〜100にclamp） |
+| `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量（0〜0.45にclamp） |
 | `FACE_MASK_ROTATION_AUTO` | `true` | 過去データの回転自動判定 |
 | `FACE_MASK_BACKFILL_ENABLED` | `false` | 起動時バックフィル |
 | `FACE_MASK_BACKFILL_BATCH` | `100` | バックフィルのバッチ件数 |
