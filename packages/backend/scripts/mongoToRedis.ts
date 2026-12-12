@@ -89,6 +89,10 @@ const docToRaw = (doc: Record<string, unknown>): string => {
     filter: doc.filter,
     timestamp: doc.timestamp,
     recordIndex: doc.recordIndex,
+    faceRotation: doc.faceRotation,
+    faceMaskStatus: doc.faceMaskStatus,
+    faceMaskedAt: doc.faceMaskedAt,
+    faceMaskVersion: doc.faceMaskVersion,
   });
 };
 

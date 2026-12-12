@@ -120,6 +120,9 @@ export type clientStateType = {
       snowLeopard: boolean;
       index: number;
       facedetection: boolean;
+      // 検出前にフレームへ適用する時計回りの回転角。
+      // 0 は補正なし、90 / 270 はカメラの設置向きに合わせて指定する。
+      faceRotation?: 0 | 90 | 270;
       hanged: boolean;
     };
   };

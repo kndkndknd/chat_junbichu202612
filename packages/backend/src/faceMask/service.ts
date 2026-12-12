@@ -1,0 +1,507 @@
+import type { FaceMaskConfig } from "./config";
+import type { FaceMaskStatusRepository } from "./statusRepository";
+import type { FaceMaskSidecarClient } from "./sidecarClient";
+import type {
+  FaceMaskRecordStatus,
+  FaceMaskRotation,
+  FaceMaskSidecarResult,
+} from "./types";
+import type { RecordStreamEntry } from "../redis/streamsRedis";
+
+const JPEG_PREFIX = "data:image/jpeg;base64,";
+const LOG_PREFIX = "[faceMask]";
+
+type Timer = ReturnType<typeof setTimeout>;
+
+export type FaceMaskServiceDependencies = {
+  config: FaceMaskConfig;
+  statusRepository: Pick<
+    FaceMaskStatusRepository,
+    "loadAll" | "save" | "remove"
+  >;
+  sidecar: Pick<FaceMaskSidecarClient, "mask">;
+  getEntries: (
+    name: string,
+    recordIndex: number,
+  ) => Promise<RecordStreamEntry[]>;
+  updateVideo: (
+    name: string,
+    position: number,
+    expected: { recordIndex?: number; timestamp?: number },
+    video: string,
+    faceMaskStatus: "masked" | "no_face" | "failed",
+  ) => Promise<"updated" | "missing" | "conflict">;
+  health?: () => Promise<boolean>;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => Timer;
+  clearTimer?: (timer: Timer) => void;
+};
+
+const defaultSetTimer = (fn: () => void, ms: number): Timer => {
+  const timer = setTimeout(fn, ms);
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
+};
+
+const isTerminalStatus = (
+  status: FaceMaskRecordStatus["status"],
+): boolean => status === "ready" || status === "failed";
+
+const isBlockingStatus = (
+  status: FaceMaskRecordStatus["status"],
+): boolean =>
+  status === "recording" || status === "pending" || status === "processing";
+
+const newStatus = (
+  recordIndex: number,
+  status: FaceMaskRecordStatus["status"],
+  now: number,
+): FaceMaskRecordStatus => ({
+  recordIndex,
+  status,
+  total: 0,
+  processed: 0,
+  masked: 0,
+  noFace: 0,
+  failedCount: 0,
+  startedAt: now,
+  updatedAt: now,
+  error: null,
+});
+
+/**
+ * RECORD終了後の白抜きジョブと、recordIndex単位の再生ブロックを管理する。
+ * 画像処理そのものは face-mask sidecar に委譲する。
+ */
+export class FaceMaskService {
+  private readonly config: FaceMaskConfig;
+  private readonly statusRepository: FaceMaskServiceDependencies["statusRepository"];
+  private readonly sidecar: FaceMaskServiceDependencies["sidecar"];
+  private readonly getEntries: FaceMaskServiceDependencies["getEntries"];
+  private readonly updateVideo: FaceMaskServiceDependencies["updateVideo"];
+  private readonly healthProbe: () => Promise<boolean>;
+  private readonly now: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => Timer;
+  private readonly clearTimer: (timer: Timer) => void;
+
+  private readonly statuses = new Map<number, FaceMaskRecordStatus>();
+  private readonly timers = new Map<number, Timer>();
+  private readonly queue: number[] = [];
+  private readonly retryTerminal = new Set<number>();
+  private active = false;
+  private initialized = false;
+
+  constructor(dependencies: FaceMaskServiceDependencies) {
+    this.config = dependencies.config;
+    this.statusRepository = dependencies.statusRepository;
+    this.sidecar = dependencies.sidecar;
+    this.getEntries = dependencies.getEntries;
+    this.updateVideo = dependencies.updateVideo;
+    this.healthProbe = dependencies.health ?? (async () => true);
+    this.now = dependencies.now ?? Date.now;
+    this.setTimer = dependencies.setTimer ?? defaultSetTimer;
+    this.clearTimer = dependencies.clearTimer ?? clearTimeout;
+  }
+
+  getConfig(): FaceMaskConfig {
+    return this.config;
+  }
+
+  isEnabled(): boolean {
+    return this.config.enabled;
+  }
+
+  async health(): Promise<boolean> {
+    if (!this.config.enabled) return false;
+    try {
+      return await this.healthProbe();
+    } catch {
+      return false;
+    }
+  }
+
+  async init(): Promise<void> {
+    if (!this.config.enabled || this.initialized) return;
+    this.initialized = true;
+    try {
+      const healthy = await this.health();
+      if (!healthy) {
+        console.warn(
+          `${LOG_PREFIX} sidecar health check failed; jobs will retry until FACE_MASK_MAX_WAIT_MS`,
+        );
+      }
+    } catch (error) {
+      console.warn(`${LOG_PREFIX} sidecar health check failed`, error);
+    }
+    try {
+      const stored = await this.statusRepository.loadAll();
+      for (const status of stored) {
+        this.statuses.set(status.recordIndex, status);
+      }
+      for (const status of stored) {
+        if (
+          status.status === "recording" ||
+          status.status === "pending" ||
+          status.status === "processing"
+        ) {
+          status.status = "pending";
+          status.updatedAt = this.now();
+          this.statuses.set(status.recordIndex, status);
+          this.enqueueInMemory(status.recordIndex);
+        }
+      }
+      void this.processNext();
+    } catch (error) {
+      this.initialized = false;
+      console.error(`${LOG_PREFIX} failed to load status`, error);
+    }
+  }
+
+  async beginRecording(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    this.clearStatusTimer(recordIndex);
+    const status = newStatus(recordIndex, "recording", this.now());
+    this.statuses.set(recordIndex, status);
+    await this.persist(status);
+  }
+
+  async finishRecording(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    this.scheduleSettle(recordIndex);
+  }
+
+  async noteChunk(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    const now = this.now();
+    const current =
+      this.statuses.get(recordIndex) ?? newStatus(recordIndex, "recording", now);
+    current.lastChunkAt = now;
+    current.updatedAt = now;
+    current.total += 1;
+    if (isTerminalStatus(current.status)) {
+      current.status = "pending";
+    }
+    this.statuses.set(recordIndex, current);
+    await this.persist(current);
+    this.scheduleSettle(recordIndex);
+  }
+
+  /**
+   * 再生対象のrecordIndexが再生可能か返す。
+   * 状態がない古い録画はキューに積み、今回は再生しない。
+   */
+  async ensurePlayable(recordIndex: number): Promise<boolean> {
+    if (!this.config.enabled) return true;
+    const status = this.statuses.get(recordIndex);
+    if (!status) {
+      await this.enqueue(recordIndex);
+      return false;
+    }
+    return isTerminalStatus(status.status);
+  }
+
+  /**
+   * 同期判定。ランダム／連続再生の候補フィルタに使う。
+   * 状態がない録画は未処理とみなし、呼び出し側で enqueue する。
+   */
+  isBlocked(recordIndex: number | undefined): boolean {
+    if (!this.config.enabled || recordIndex === undefined) return false;
+    const status = this.statuses.get(recordIndex);
+    if (!status) return true;
+    return isBlockingStatus(status.status);
+  }
+
+  async ensureQueued(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    const status = this.statuses.get(recordIndex);
+    if (status && isTerminalStatus(status.status)) return;
+    await this.enqueue(recordIndex);
+  }
+
+  async retry(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    this.clearStatusTimer(recordIndex);
+    this.retryTerminal.add(recordIndex);
+    const current = this.statuses.get(recordIndex);
+    const now = this.now();
+    const status = current ?? newStatus(recordIndex, "pending", now);
+    status.status = "pending";
+    status.failedCount = 0;
+    status.error = null;
+    status.startedAt = now;
+    status.updatedAt = now;
+    this.statuses.set(recordIndex, status);
+    await this.persist(status);
+    this.enqueueInMemory(recordIndex);
+    void this.processNext();
+  }
+
+  getStatus(recordIndex: number): FaceMaskRecordStatus | null {
+    return this.statuses.get(recordIndex) ?? null;
+  }
+
+  listStatuses(): FaceMaskRecordStatus[] {
+    return [...this.statuses.values()].sort(
+      (a, b) => b.recordIndex - a.recordIndex,
+    );
+  }
+
+  private scheduleSettle(recordIndex: number): void {
+    this.clearStatusTimer(recordIndex);
+    const timer = this.setTimer(() => {
+      this.timers.delete(recordIndex);
+      void this.enqueue(recordIndex);
+    }, this.config.settleMs);
+    this.timers.set(recordIndex, timer);
+  }
+
+  private scheduleRetry(recordIndex: number): void {
+    this.clearStatusTimer(recordIndex);
+    const timer = this.setTimer(() => {
+      this.timers.delete(recordIndex);
+      void this.enqueue(recordIndex);
+    }, this.config.retryDelayMs);
+    this.timers.set(recordIndex, timer);
+  }
+
+  private clearStatusTimer(recordIndex: number): void {
+    const timer = this.timers.get(recordIndex);
+    if (timer === undefined) return;
+    this.clearTimer(timer);
+    this.timers.delete(recordIndex);
+  }
+
+  private enqueueInMemory(recordIndex: number): void {
+    if (!this.queue.includes(recordIndex)) this.queue.push(recordIndex);
+  }
+
+  private async enqueue(recordIndex: number): Promise<void> {
+    if (!this.config.enabled) return;
+    this.clearStatusTimer(recordIndex);
+    const now = this.now();
+    const current =
+      this.statuses.get(recordIndex) ?? newStatus(recordIndex, "pending", now);
+    current.status = "pending";
+    current.updatedAt = now;
+    if (current.startedAt === undefined) current.startedAt = now;
+    this.statuses.set(recordIndex, current);
+    await this.persist(current);
+    this.enqueueInMemory(recordIndex);
+    void this.processNext();
+  }
+
+  private async persist(status: FaceMaskRecordStatus): Promise<void> {
+    try {
+      await this.statusRepository.save(status);
+    } catch (error) {
+      console.error(`${LOG_PREFIX} failed to save status`, error);
+    }
+  }
+
+  private async processNext(): Promise<void> {
+    if (this.active) return;
+    this.active = true;
+    try {
+      while (this.queue.length > 0) {
+        const recordIndex = this.queue.shift();
+        if (recordIndex === undefined) break;
+        await this.process(recordIndex);
+      }
+    } finally {
+      this.active = false;
+    }
+  }
+
+  private async process(recordIndex: number): Promise<void> {
+    const now = this.now();
+    const current =
+      this.statuses.get(recordIndex) ?? newStatus(recordIndex, "pending", now);
+    const forceTerminal = this.retryTerminal.delete(recordIndex);
+    current.status = "processing";
+    current.startedAt ??= now;
+    current.updatedAt = now;
+    current.processed = 0;
+    current.masked = 0;
+    current.noFace = 0;
+    current.failedCount = 0;
+    current.error = null;
+    this.statuses.set(recordIndex, current);
+    await this.persist(current);
+
+    let entries: RecordStreamEntry[];
+    try {
+      entries = await this.getEntries("PLAYBACK", recordIndex);
+    } catch (error) {
+      current.status = "pending";
+      current.error = error instanceof Error ? error.message : String(error);
+      current.updatedAt = this.now();
+      await this.persist(current);
+      this.scheduleRetry(recordIndex);
+      return;
+    }
+
+    current.total = entries.length;
+    await this.persist(current);
+    if (entries.length === 0) {
+      current.status = "ready";
+      current.updatedAt = this.now();
+      await this.persist(current);
+      return;
+    }
+
+    const failed: RecordStreamEntry[] = [];
+    for (const item of entries) {
+      if (!forceTerminal && item.entry.faceMaskStatus) {
+        current.processed += 1;
+        continue;
+      }
+
+      const video = item.entry.video;
+      if (
+        typeof video !== "string" ||
+        !video.startsWith(JPEG_PREFIX) ||
+        video.length === JPEG_PREFIX.length
+      ) {
+        current.failedCount += 1;
+        current.processed += 1;
+        await this.markFailed(item);
+        continue;
+      }
+
+      const metadataRotation = item.entry.faceRotation;
+      let rotation: FaceMaskRotation = metadataRotation ?? current.rotation ?? 0;
+      let rotationSource: FaceMaskRecordStatus["rotationSource"] =
+        metadataRotation !== undefined ? "metadata" : current.rotationSource;
+
+      try {
+        let result = await this.maskOne(
+          video,
+          rotation,
+          `record-${recordIndex}-${item.position}`,
+        );
+
+        // 古い録画は faceRotation がない。0度で顔が取れない場合だけ
+        // 90/270を試す。顔数だけで最初から選ぶと誤検出するため。
+        if (result.facesDetected === 0 && metadataRotation === undefined) {
+          for (const candidate of [90, 270] as const) {
+            const detected = await this.maskOne(
+              video,
+              candidate,
+              `record-${recordIndex}-${item.position}-detect-${candidate}`,
+              true,
+            );
+            if (detected.facesDetected > 0) {
+              rotation = candidate;
+              rotationSource = "auto";
+              result = await this.maskOne(
+                video,
+                candidate,
+                `record-${recordIndex}-${item.position}-mask-${candidate}`,
+              );
+              break;
+            }
+          }
+        }
+
+        if (result.facesDetected > 0 && result.masked && result.imageBase64) {
+          const updated = await this.updateVideo(
+            "PLAYBACK",
+            item.position,
+            {
+              recordIndex: item.entry.recordIndex,
+              timestamp: item.entry.timestamp,
+            },
+            `${JPEG_PREFIX}${result.imageBase64}`,
+            "masked",
+          );
+          if (updated !== "updated") {
+            throw new Error(`redis update failed: ${updated}`);
+          }
+          current.masked += 1;
+          current.rotation = rotation;
+          current.rotationSource = rotationSource ?? "auto";
+        } else {
+          const updated = await this.updateVideo(
+            "PLAYBACK",
+            item.position,
+            {
+              recordIndex: item.entry.recordIndex,
+              timestamp: item.entry.timestamp,
+            },
+            video,
+            "no_face",
+          );
+          if (updated !== "updated") {
+            throw new Error(`redis update failed: ${updated}`);
+          }
+          current.noFace += 1;
+          current.rotation = rotation;
+          current.rotationSource = rotationSource ?? "auto";
+        }
+        current.processed += 1;
+      } catch (error) {
+        current.failedCount += 1;
+        current.processed += 1;
+        current.error = error instanceof Error ? error.message : String(error);
+        failed.push(item);
+      }
+      current.updatedAt = this.now();
+      await this.persist(current);
+    }
+
+    const elapsed = this.now() - (current.startedAt ?? this.now());
+    if (failed.length > 0 && elapsed < this.config.maxWaitMs) {
+      current.status = "pending";
+      current.updatedAt = this.now();
+      await this.persist(current);
+      this.scheduleRetry(recordIndex);
+      return;
+    }
+
+    if (failed.length > 0) {
+      for (const item of failed) {
+        await this.markFailed(item);
+      }
+      current.failedCount = failed.length;
+      current.status = "failed";
+    } else {
+      current.status = "ready";
+    }
+    current.updatedAt = this.now();
+    await this.persist(current);
+  }
+
+  private async markFailed(item: RecordStreamEntry): Promise<void> {
+    try {
+      await this.updateVideo(
+        "PLAYBACK",
+        item.position,
+        {
+          recordIndex: item.entry.recordIndex,
+          timestamp: item.entry.timestamp,
+        },
+        item.entry.video,
+        "failed",
+      );
+    } catch (error) {
+      console.error(`${LOG_PREFIX} failed to mark entry failed`, error);
+    }
+  }
+
+  private async maskOne(
+    video: string,
+    rotation: FaceMaskRotation,
+    requestId: string,
+    detectOnly = false,
+  ): Promise<FaceMaskSidecarResult> {
+    const base64 = video.slice(JPEG_PREFIX.length);
+    return this.sidecar.mask({
+      base64,
+      rotation,
+      requestId,
+      detectOnly,
+      upperArchInset: this.config.upperArchInset,
+      jpegQuality: this.config.jpegQuality,
+    });
+  }
+}

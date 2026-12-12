@@ -13,8 +13,8 @@
 | 項目 | 旧仕様 | 現在 |
 |---|---|---|
 | 録画終了条件 | 10,000ms のタイムアウト | 30 チャンク |
-| サーバ → クライアント | `{ timeout: 10000 }` | `{ chunkCount: 30 }` |
-| サーバ側の終了処理 | `scheduleRecordEnd()` の `setTimeout` | `recordChunkReceived()` の受信数 |
+| サーバ → クライアント | `{ timeout: 10000 }` | `{ chunkCount: 30, timeout: 20000 }`（旧クライアント互換のため timeout も併記） |
+| サーバ側の終了処理 | `scheduleRecordEnd()` の `setTimeout` | `recordChunkReceived()` の受信数 + 20秒の保険タイマー |
 | フロント側の終了処理 | `startRecord()` の `setTimeout` | `recordChunkSent()` の送信数 |
 | 複数要求の扱い | タイマー世代管理で最新のみ有効 | 新しい録画ウィンドウが古いウィンドウを置き換え、古い `recordIndex` のチャンクは数えない |
 | STOP 時 | タイマー満了まで `RECORD` が残ることがあった | `execStop` / `stopCmd` でウィンドウと残チャンク数を破棄 |
@@ -145,8 +145,8 @@ receiveEnter
   - クライアントへ明示的な停止要求は送らない。クライアントは自分の
     30 チャンク到達で停止する。
 
-通常の RECORD と違い、`recordAsOtherEmit` は `recordIndex` を採番しない。
-`RECORD AS` で保存したチャンクは `PLAYBACK` ではなく指定名のストリームへ入る。
+`RECORD AS PLAYBACK` は `recordEmit` 経由に統一し、`recordIndex` を採番する。
+`RECORD AS <name>`（PLAYBACK 以外）は `recordIndex` を採番せず、指定名のストリームへ入る。
 `TIMELAPSE` は新規記録しないため、`recordAsOtherEmit("TIMELAPSE")` は何もせず戻る。
 
 ### 5.3 録画ウィンドウとチャンクカウント
@@ -157,14 +157,17 @@ receiveEnter
 |---|---|
 | `source` | 録画対象のストリーム名 |
 | `index` | PLAYBACK のときの `recordIndex`。それ以外は undefined |
+| `target` | 対象端末指定時のみ。指定時はその端末のチャンクだけ数える |
 | `chunkCount` | 終了チャンク数（30） |
 | `received` | クライアント ID ごとの受信チャンク数 `Map<string, number>` |
+| `timer` | 20秒の保険タイマー。到達しない場合に `RECORD` を戻す |
 
 `recordChunkReceived(clientId, source, index?)` の動作:
 
 1. 録画ウィンドウが無ければ何もしない。
 2. `source` が一致しなければ数えない。
-3. ウィンドウに `index` がある場合、受信チャンクの `index` が一致しなければ数えない
+3. `target` 指定時は対象端末以外のチャンクを数えない。
+4. ウィンドウに `index` がある場合、受信チャンクの `index` が一致しなければ数えない
    （新しい録画要求後に届いた古い `recordIndex` のチャンクを除外する）。
 4. クライアントごとの受信数を 1 増やす。
 5. そのクライアントの受信数が 30 に達したら、録画ウィンドウを閉じて
@@ -196,7 +199,7 @@ receiveEnter
 - `recordIndex` は PLAYBACK の `buffStateType.recordIndex` として Redis に保存される。
 - `PLAYBACK <index>` は `getPositionsByRecordIndex()` で同じ `recordIndex` の
   バッファだけをタイムスタンプ昇順に取得し、`recordCursor` で再生位置を進める。
-- Mongo 退避・`YESTERDAY` 復元でも `recordIndex` をセッションのキーとして使う。
+- Mongo 退避でも `recordIndex` をセッションのキーとして使う。
 
 詳細は [redis.md](./redis.md) の「`recordIndex` フィールド」を参照。
 
@@ -354,12 +357,12 @@ AudioWorklet のバッファは 8192 frames。`chatWorklet.ts` の
 `packages/backend/src/scenario/faceDetectScenario.ts`
 
 - 顔認識時に `recordEmit(detectedClientId, false)` を呼び、検出端末へ
-  30 チャンクの録画要求を送る。
+  30 チャンクの録画要求を送る。既に `currentState.RECORD` が true の場合は
+  操作者の録画を上書きしないようスキップする。
 - `textPrint = false` のため、この経路では `RECORD` テキストを表示しない。
-- 録画開始時点ではストリームを停止せず、20 秒の多重実行ガード終了時に
-  `execStop("all")` を実行する。
-- 20 秒ガード終了時に 30 チャンクへ到達していなければ、`execStop` 経由で
-  サーバ側の録画ウィンドウを閉じる。
+- 録画開始時点ではストリームを停止しない。停止はアクティブ端末の検出停止
+  （2回連続失敗または10秒通知途絶）から5秒後に `execStop("all")` で行う。
+- その停止時、30チャンク未満なら `execStop` 経由で録画ウィンドウを閉じる。
 - `neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` では CHAT と PLAYBACK を
   開始するが、これは録画完了を待たない。`happy` は WebRTC 通話と CHAT を同時に開始する。
 
@@ -417,21 +420,23 @@ pnpm -F frontend exec vitest run test/stream/socketFromServer/recordReqFromServe
 
 ## 12. 注意点
 
+- `FACE_MASK_ENABLED=true` のとき、録画終了後に顔白抜きジョブが走る。
+  処理が `ready` になるまで、その `recordIndex` の `PLAYBACK` は再生されない。
+  詳細は [recordFaceMask.md](./recordFaceMask.md) を参照。
 - サーバ側の `currentState.RECORD` は、**いずれかの端末**が 30 チャンクへ
   到達した時点で false になる。全端末の完了を待つ状態ではない。
   実際の録画停止は各クライアントが自分の 30 チャンクで行う。
-- クライアントが 30 チャンク未満で送信を止め、かつ `STOP` / `STOP ALL` も
-  発行されない場合、サーバ側の録画ウィンドウが残ることがある。次の録画要求または
-  `STOP` / `STOP ALL` で解消する。
+- クライアントが 30 チャンク未満で送信を止めた場合は、`RECORD_FALLBACK_MS`（30 × 500ms + 5秒 = 20秒）で
+  サーバ側の録画ウィンドウを閉じる。`target` 指定端末が切断した場合も即時閉じる。
+  `STOP` / `STOP ALL` でも閉じる。
 - `STOP PLAYBACK` などの部分停止は `execStop` を通らないため、録画ウィンドウを
   閉じない。録画を止める場合は `STOP` / `STOP ALL` を使う。
 - フロントの `recordChunkSent` は送信試行ごとにカウントする。WebSocket 切断中は
   `SocketFacade.emit` が送信を破棄するため、サーバの受信数とずれる可能性がある。
 - `recordAsOtherEmit` の手動停止はサーバ側の録画ウィンドウを閉じるだけで、
   クライアントへ即時停止を通知しない。クライアントは自分の 30 チャンクで停止する。
-- `splitPlus` の `RECORD+...` は `recordEmit` を通らず `recordReqEmit` を直接呼ぶ。
-  `recordIndex` の採番とサーバ側録画ウィンドウの開始を行わないため、
-  通常の `RECORD` とは `PLAYBACK` のグルーピングが異なる。
+- `splitPlus` の `RECORD+...` も `recordEmit` / `cancelRecordWindow` 経由に統一し、
+  通常の `RECORD` と同じ `recordIndex` とサーバ側ウィンドウを使う。
 - `<index> RECORD` で存在しない index を指定すると、`numTarget` 経由で
   `recordEmit(undefined)` が呼ばれ、全端末への録画要求になる（既存挙動）。
 - 録画チャンク数を変更する場合は `RECORD_CHUNK_COUNT` を変更する。フロントは
@@ -443,6 +448,7 @@ pnpm -F frontend exec vitest run test/stream/socketFromServer/recordReqFromServe
 ## 13. 関連ドキュメント
 
 - [redis.md](./redis.md) — `recordIndex`、PLAYBACK バッファ、Mongo 退避・復元
+- [recordFaceMask.md](./recordFaceMask.md) — RECORD画像の顔白抜き・PLAYBACKブロック設計
 - [Timer.md](./Timer.md) — 録画チャンク数と関連タイマー
 - [faceDetect.md](./faceDetect.md) — 顔認識時の録画要求
 - [webRtcCall.md](./webRtcCall.md) — 顔認識・WebRTC シナリオ内の録画要求

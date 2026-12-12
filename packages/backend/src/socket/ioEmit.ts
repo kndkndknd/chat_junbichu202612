@@ -194,7 +194,7 @@ export const quantizeEmit = (
 };
 
 
-export const recordReqEmit = (data: {source: string; chunkCount: number; index?: number; textPrint?: boolean}, target?: string) => {
+export const recordReqEmit = (data: {source: string; chunkCount: number; timeout?: number; index?: number; textPrint?: boolean}, target?: string) => {
   if (target === undefined) {
     ioState?.io.emit("recordReqFromServer", data);
   } else {

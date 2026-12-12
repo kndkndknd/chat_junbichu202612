@@ -25,6 +25,10 @@ const rawToDoc = (raw: string) => {
     filter: obj.filter,
     timestamp: obj.timestamp,
     recordIndex: obj.recordIndex,
+    faceRotation: obj.faceRotation,
+    faceMaskStatus: obj.faceMaskStatus,
+    faceMaskedAt: obj.faceMaskedAt,
+    faceMaskVersion: obj.faceMaskVersion,
   };
 };
 

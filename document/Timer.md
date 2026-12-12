@@ -21,7 +21,6 @@
 - **動作**:
   - 起動時に即 `runOnce()`、以降 25 分ごとに繰り返し。
   - `runOnce()`: `loadScenario("scenario")` → `execScenario()`。
-  - `loadYesterdayPlayback()` の import・呼び出しと `itsukiState.faceDetect.yesterdayLoaded` の更新は現在コメントアウトされている（yesterday 復元は自動実行されない）。
   - エラーが出てもタイマーは止めず継続。
 - **多重起動防止**: `itsukiTimer !== null` ならスキップ。
 - **状態取得/停止**: `isScenarioItsukiActive()` / `stopScenarioItsuki()`。
@@ -49,8 +48,8 @@
 
 ### 2.2 顔検出シナリオ
 - `faceDetectScenario` のステップ遅延・スナップショット協調遅延・顔検出ブロック時間の算出は削除済み。
-- 現在は30チャンク録画要求を全表情で行い、認識時はストリームを停止しない（停止はアクティブ端末の検出停止の5秒後）。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` のときは CHAT と PLAYBACK を即時開始する。負の4表情は GLITCH.CHAT を有効化し、停止時に解除する。`surprised` は CHAT / PLAYBACK の randomrate も停止まで有効化する（事前に有効な場合は維持）。`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT を解除する。`happy` は WebRTC 通話と CHAT を同時に開始する。
-- 実行中は検出ループごとの成功／失敗通知を受け取り、アクティブ端末の成功で連続失敗回数をリセットする。アクティブ端末の失敗が2回連続するか、成功通知が `SILENCE_TIMEOUT_MS = 10秒` 途絶すると「検出停止」と判定し、`STOP_DELAY_MS = 5秒` 後に `execStop("all")`・WebRTC 通話終了・このシナリオが有効化した GLITCH.CHAT / CHAT・PLAYBACK randomrate の解除を行う。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする（交代）。同一アクティブ端末の再検出ではキャンセルしない。
+- 現在は30チャンク録画要求を全表情で行い、認識時はストリームを停止しない（停止はアクティブ端末の検出停止の5秒後）。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` のときは CHAT と PLAYBACK を即時開始する。負の4表情は GLITCH.CHAT / GLITCH.PLAYBACK を有効化し、このシナリオが有効化したストリームだけ停止時に解除する。`surprised` は CHAT / PLAYBACK の randomrate も停止まで有効化する（事前に有効な場合は維持）。`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除する。`happy` は WebRTC 通話と CHAT を同時に開始する。
+- 実行中は検出ループごとの成功／失敗通知を受け取り、アクティブ端末の成功で連続失敗回数をリセットする。アクティブ端末の失敗が2回連続するか、成功通知が `SILENCE_TIMEOUT_MS = 10秒` 途絶すると「検出停止」と判定し、`STOP_DELAY_MS = 5秒` 後に `execStop("all")`・WebRTC 通話終了・このシナリオが有効化した GLITCH.CHAT / GLITCH.PLAYBACK / CHAT・PLAYBACK randomrate の解除を行う。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする（交代）。同一アクティブ端末の再検出ではキャンセルしない。
 - CHAT 開始時から3秒後（`START_CHAT_DELAY_MS = 3000`）に CHAT の宛先を全クライアントへ広げる `setTimeout` がある。停止待ち・停止済み・次シナリオ開始済みの場合は何もしない。
 
 ---
@@ -84,8 +83,8 @@
 
 ### 4.1 録音チャンク数（サーバ側）
 - **ファイル**: `backend/src/stream/recordEmit.ts`
-- **値**: 30 チャンク（`RECORD_CHUNK_COUNT`）
-- **動作**: `recordEmit()` / `recordAsOtherEmit()` で `currentState.RECORD = true`、`recordReqFromServer { chunkCount: 30 }` を emit。クライアントは録画チャンクを 30 個送信した時点で録画を止め、サーバ側も同じ数の受信で `RECORD = false` に戻す（時間ベースのタイマーは使わない）。
+- **値**: 30 チャンク（`RECORD_CHUNK_COUNT`）、保険タイマー 20秒（`RECORD_FALLBACK_MS`）
+- **動作**: `recordEmit()` / `recordAsOtherEmit()` で `currentState.RECORD = true`、`recordReqFromServer { chunkCount: 30 }` を emit。クライアントは録画チャンクを 30 個送信した時点で録画を止め、サーバ側も同じ数の受信で `RECORD = false` に戻す。チャンクが届かない場合は20秒でタイマー解除し、`target` 端末の切断時も即時解除する。
 - **詳細**: [recordEmit.md](./recordEmit.md)
 
 ### 4.2 BPM タップ検出ウィンドウ
@@ -280,4 +279,4 @@
 5. **フロント/バック協調**: スナップショット表示(1秒)などを socket イベントで同期。顔検出ブロックの通知は削除済み。
 6. **レート制限**: 録画要求リトライ、Mongo挿入間隔。
 7. **リトライと上限**: WebSocket 再接続や録画要求など、再試行には上限・諦め条件を設ける。
-8. **タイムアウト保険**: サーバ側録音タイムアウト(10秒)で、クライアント側の不達時に録画状態が残り続けるのを防ぐ。
+8. **タイムアウト保険**: サーバ側録音の20秒フォールバックで、クライアント側の不達時に録画状態が残り続けるのを防ぐ。

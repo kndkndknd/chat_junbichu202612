@@ -15,6 +15,7 @@ import { gridTimeoutVal } from "./gridTimeoutVal";
 import { streamEmit, stringEmit } from "../socket/ioEmit";
 import { tileMeta } from "../clientSetting/tileLayout";
 import { randomRateForStream } from "./sampleRateRandomize";
+import { faceMaskService } from "../faceMask";
 
 export const execStream = async (
   source: string,
@@ -22,12 +23,23 @@ export const execStream = async (
   timestamp?: number,
   index?: number,
   target?: string,
-) => {
+): Promise<boolean> => {
   const targetId = resolveStreamTarget(source, from, target);
   if (targetId === "") {
     console.log("no target", source, "from:", from, "target:", target);
-    return;
+    return false;
   }
+
+  // 明示indexのPLAYBACKは、処理完了まで再生しない。
+  // 状態がない古い録画はここでキューに積む。
+  if (source === "PLAYBACK" && index !== undefined) {
+    const playable = await faceMaskService.ensurePlayable(index);
+    if (!playable) {
+      stringEmit(`PLAYBACK ${index}: FACE MASK PROCESSING`, true);
+      return false;
+    }
+  }
+
   currentState.stream[source] = true;
 
   console.log(`debug ${source} targetArr`, streamState.target[source]);
@@ -36,6 +48,43 @@ export const execStream = async (
 
   let buff: buffStateType;
   const buffLen = await streamsRedis.getLength(source);
+
+  const pickRandom = async (): Promise<buffStateType | null> => {
+    for (let i = 0; i < 10; i++) {
+      const entry = await streamsRedis.getRandom(source);
+      if (!entry) return null;
+      if (
+        source !== "PLAYBACK" ||
+        !faceMaskService.isBlocked(entry.recordIndex)
+      ) {
+        return entry;
+      }
+      if (entry.recordIndex !== undefined) {
+        void faceMaskService.ensureQueued(entry.recordIndex);
+      }
+    }
+    return null;
+  };
+
+  const pickSequential = async (): Promise<buffStateType | null> => {
+    const start = await streamsRedis.getIndex(source);
+    for (let i = 0; i < buffLen; i++) {
+      const pos = (start + i) % buffLen;
+      const entry = await streamsRedis.get(source, pos);
+      if (!entry) continue;
+      if (
+        source !== "PLAYBACK" ||
+        !faceMaskService.isBlocked(entry.recordIndex)
+      ) {
+        await streamsRedis.setIndex(source, (pos + 1) % buffLen);
+        return entry;
+      }
+      if (entry.recordIndex !== undefined) {
+        void faceMaskService.ensureQueued(entry.recordIndex);
+      }
+    }
+    return null;
+  };
 
   if (source === "EMPTY") {
     const audioBuff = new Float32Array(streamState.basisBufferSize);
@@ -53,7 +102,8 @@ export const execStream = async (
   } else {
     console.log("buff length:", buffLen);
     if (buffLen > 0) {
-      if (!streamState.random[source]) {
+      // recordIndex 指定時はランダム再生より index 再生を優先する。
+      if (!streamState.random[source] || index !== undefined) {
         if (index !== undefined) {
           // index は recordIndex（録音セッションID）。同一recordIndexの
           // バッファをタイムスタンプ昇順（古い順）で1つずつ送信する。
@@ -93,51 +143,60 @@ export const execStream = async (
         } else if (timestamp !== undefined) {
           const closest = await streamsRedis.findClosestByTimestamp(source, timestamp);
           if (closest !== null) {
-            await streamsRedis.setIndex(source, closest.firstIndex);
-            const bufferSize = closest.entry.bufferSize ?? streamState.basisBufferSize;
-            buff = {
-              source: source,
-              bufferSize: bufferSize,
-              audio: closest.entry.audio ?? new Float32Array(bufferSize).buffer,
-              video: closest.entry.video ?? "",
-              duration: closest.entry.duration ?? bufferSize / 44100,
-            };
-            if (closest.firstIndex < buffLen - 1) {
-              await streamsRedis.incrementIndex(source);
+            if (
+              source === "PLAYBACK" &&
+              faceMaskService.isBlocked(closest.entry.recordIndex)
+            ) {
+              if (closest.entry.recordIndex !== undefined) {
+                void faceMaskService.ensureQueued(closest.entry.recordIndex);
+              }
             } else {
-              await streamsRedis.setIndex(source, 0);
+              await streamsRedis.setIndex(source, closest.firstIndex);
+              const bufferSize = closest.entry.bufferSize ?? streamState.basisBufferSize;
+              buff = {
+                source: source,
+                bufferSize: bufferSize,
+                audio: closest.entry.audio ?? new Float32Array(bufferSize).buffer,
+                video: closest.entry.video ?? "",
+                duration: closest.entry.duration ?? bufferSize / 44100,
+              };
+              if (closest.firstIndex < buffLen - 1) {
+                await streamsRedis.incrementIndex(source);
+              } else {
+                await streamsRedis.setIndex(source, 0);
+              }
+              console.log("timestamp seek index:", await streamsRedis.getIndex(source));
             }
-            console.log("timestamp seek index:", await streamsRedis.getIndex(source));
           }
         }
         if (buff === undefined) {
-          const currentIndex = await streamsRedis.getIndex(source);
-          const entry = currentIndex < buffLen ? await streamsRedis.get(source, currentIndex) : null;
-          const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;
+          const entry = await pickSequential();
+          if (entry) {
+            const bufferSize = entry.bufferSize ?? streamState.basisBufferSize;
+            buff = {
+              source: source,
+              bufferSize: bufferSize,
+              audio: entry.audio ?? new Float32Array(bufferSize).buffer,
+              video: entry.video ?? "",
+              duration: entry.duration ?? bufferSize / 44100,
+            };
+            console.log("index:", await streamsRedis.getIndex(source));
+          }
+        }
+      } else {
+        const entry = await pickRandom();
+        if (entry) {
+          const bufferSize = entry.bufferSize ?? streamState.basisBufferSize;
           buff = {
             source: source,
             bufferSize: bufferSize,
-            audio: entry?.audio ?? new Float32Array(bufferSize).buffer,
-            video: entry?.video ?? "",
-            duration: entry?.duration ?? bufferSize / 44100,
+            audio: entry.audio ?? new Float32Array(bufferSize).buffer,
+            video: entry.video ?? "",
+            duration: entry.duration ?? bufferSize / 44100,
           };
-          if (currentIndex < buffLen - 1) {
-            await streamsRedis.incrementIndex(source);
-          } else {
-            await streamsRedis.setIndex(source, 0);
-          }
-          console.log("index:", await streamsRedis.getIndex(source));
+        } else {
+          stringEmit("NO BUFFER", true);
         }
-      } else {
-        const entry = await streamsRedis.getRandom(source);
-        const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;
-        buff = {
-          source: source,
-          bufferSize: bufferSize,
-          audio: entry?.audio ?? new Float32Array(bufferSize).buffer,
-          video: entry?.video ?? "",
-          duration: entry?.duration ?? bufferSize / 44100,
-        };
       }
     } else {
       stringEmit("NO BUFFER", true);
@@ -175,9 +234,10 @@ export const execStream = async (
         }
       }, timeOutVal);
     }
-  } else {
-    console.log("no buffer");
+    return true;
   }
+  console.log("no buffer");
+  return false;
 };
 
 const projectionTargetId = (): string | undefined =>
@@ -244,6 +304,17 @@ export const paStreamEmit = async (
       if (!streamState.random[source]) {
         const index = await streamsRedis.getIndex(source);
         const entry = index < buffLen ? await streamsRedis.get(source, index) : null;
+        if (source === "PLAYBACK" && faceMaskService.isBlocked(entry?.recordIndex)) {
+          if (entry?.recordIndex !== undefined) {
+            void faceMaskService.ensureQueued(entry.recordIndex);
+          }
+          if (index < buffLen - 1) {
+            await streamsRedis.incrementIndex(source);
+          } else {
+            await streamsRedis.setIndex(source, 0);
+          }
+          return;
+        }
         const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;
         buff = {
           source: source,
@@ -260,6 +331,12 @@ export const paStreamEmit = async (
         console.log("index:", await streamsRedis.getIndex(source));
       } else {
         const entry = await streamsRedis.getRandom(source);
+        if (source === "PLAYBACK" && faceMaskService.isBlocked(entry?.recordIndex)) {
+          if (entry?.recordIndex !== undefined) {
+            void faceMaskService.ensureQueued(entry.recordIndex);
+          }
+          return;
+        }
         const bufferSize = entry?.bufferSize ?? streamState.basisBufferSize;
         buff = {
           source: source,

@@ -3,6 +3,28 @@ import { buffStateType } from "../../../../types";
 
 const KEYS_SET = "streams:keys";
 
+export type RecordStreamEntry = {
+  position: number;
+  raw: string;
+  entry: buffStateType;
+};
+
+// PLAYBACK は長時間運用で無制限に増える。古い録画を捨てる上限を設ける。
+// 30チャンク = 1セッションなので、既定 3000 は約100セッション分。
+const parsedPlaybackMax = Number.parseInt(
+  process.env.PLAYBACK_MAX_CHUNKS ?? "",
+  10,
+);
+export const MAX_PLAYBACK_CHUNKS =
+  Number.isFinite(parsedPlaybackMax) && parsedPlaybackMax > 0
+    ? parsedPlaybackMax
+    : 3_000;
+
+const trimPlayback = async (name: string): Promise<void> => {
+  if (name !== "PLAYBACK") return;
+  await redis.ltrim(buffKey(name), -MAX_PLAYBACK_CHUNKS, -1);
+};
+
 export function buffKey(name: string) {
   return `streams:${name}:buff`;
 }
@@ -27,6 +49,10 @@ export function serializeStream(buff: buffStateType): string {
     timestamp: buff.timestamp,
     recordIndex: buff.recordIndex,
     id: buff.id,
+    faceRotation: buff.faceRotation,
+    faceMaskStatus: buff.faceMaskStatus,
+    faceMaskedAt: buff.faceMaskedAt,
+    faceMaskVersion: buff.faceMaskVersion,
   });
 }
 
@@ -45,6 +71,10 @@ export function deserializeStream(raw: string): buffStateType {
     timestamp: obj.timestamp,
     recordIndex: obj.recordIndex,
     id: obj.id,
+    faceRotation: obj.faceRotation,
+    faceMaskStatus: obj.faceMaskStatus,
+    faceMaskedAt: obj.faceMaskedAt,
+    faceMaskVersion: obj.faceMaskVersion,
   };
 }
 
@@ -67,6 +97,7 @@ export const streamsRedis = {
   async push(name: string, buff: buffStateType): Promise<void> {
     const withTs = buff.timestamp !== undefined ? buff : { ...buff, timestamp: Date.now() };
     await redis.rpush(buffKey(name), serializeStream(withTs));
+    await trimPlayback(name);
   },
 
   async pushBatch(name: string, buffs: buffStateType[]): Promise<void> {
@@ -78,6 +109,7 @@ export const streamsRedis = {
         serializeStream(b.timestamp !== undefined ? b : { ...b, timestamp: now }),
       ),
     );
+    await trimPlayback(name);
   },
 
   async get(name: string, index: number): Promise<buffStateType | null> {
@@ -205,6 +237,66 @@ export const streamsRedis = {
     });
     items.sort((a, b) => a.timestamp - b.timestamp);
     return items.map((x) => x.idx);
+  },
+
+  // recordIndex に一致するエントリを、Redisリスト上の位置と生JSON付きで返す。
+  async getEntriesByRecordIndex(
+    name: string,
+    recordIndex: number,
+  ): Promise<RecordStreamEntry[]> {
+    const raws = await redis.lrange(buffKey(name), 0, -1);
+    const result: RecordStreamEntry[] = [];
+    raws.forEach((raw, position) => {
+      let obj: any;
+      try {
+        obj = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (obj.recordIndex === recordIndex) {
+        result.push({ position, raw, entry: deserializeStream(raw) });
+      }
+    });
+    return result;
+  },
+
+  // recordIndex / timestamp が一致する場合だけ video とマスク状態を更新する。
+  // 処理中に LTRIM が走ってリスト位置がずれるのを防ぐためのCAS。
+  async updateVideoAt(
+    name: string,
+    position: number,
+    expected: { recordIndex?: number; timestamp?: number },
+    video: string,
+    faceMaskStatus: "masked" | "no_face" | "failed",
+  ): Promise<"updated" | "missing" | "conflict"> {
+    const script = `
+      local raw = redis.call('LINDEX', KEYS[1], ARGV[1])
+      if not raw then return 0 end
+      local ok, obj = pcall(cjson.decode, raw)
+      if not ok then return -3 end
+      if tostring(obj.recordIndex) ~= ARGV[2] then return -1 end
+      if tostring(obj.timestamp) ~= ARGV[3] then return -2 end
+      obj.video = ARGV[4]
+      obj.faceMaskStatus = ARGV[5]
+      obj.faceMaskedAt = tonumber(ARGV[6])
+      obj.faceMaskVersion = 1
+      redis.call('LSET', KEYS[1], ARGV[1], cjson.encode(obj))
+      return 1
+    `;
+    const result = await redis.eval(
+      script,
+      1,
+      buffKey(name),
+      String(position),
+      String(expected.recordIndex ?? ""),
+      String(expected.timestamp ?? ""),
+      video,
+      faceMaskStatus,
+      String(Date.now()),
+    );
+    if (result === 1) return "updated";
+    if (result === 0) return "missing";
+    return "conflict";
   },
 };
 

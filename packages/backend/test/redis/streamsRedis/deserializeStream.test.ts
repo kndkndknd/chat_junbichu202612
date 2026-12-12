@@ -17,9 +17,17 @@ describe("deserializeStream", () => {
       floating: true,
       filter: { flag: false, type: "lowpass", frequency: 1000, Q: 1, gain: 1 },
       timestamp: 999,
+      faceRotation: 270,
+      faceMaskStatus: "no_face",
+      faceMaskedAt: 1000,
+      faceMaskVersion: 1,
     };
     const json = serializeStream(buff);
     const restored = deserializeStream(json);
+    expect(restored.faceRotation).toBe(270);
+    expect(restored.faceMaskStatus).toBe("no_face");
+    expect(restored.faceMaskedAt).toBe(1000);
+    expect(restored.faceMaskVersion).toBe(1);
     expect(restored.source).toBe("CHAT");
     expect(restored.bufferSize).toBe(1024);
     expect(restored.duration).toBe(1);

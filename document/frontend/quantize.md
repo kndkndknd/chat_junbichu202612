@@ -156,7 +156,7 @@ QUANTIZE を ON にした直後は初回 tick が 1 小節後になるため、�
 - `bar` はミリ秒です。`millisecondsPerBar(bpm) = 4 * 60000 / bpm`（`src/util/bpmCalc.ts`）。`bpmFromServer` / `quantizeFromServer` ともこの単位に統一されています。
 - interval は自己再スケジュール型の `setTimeout` チェーンで、常に最新の `bar` を使用します。BPM 変更時は経過時間を考慮して位相を保ったまま再アームします。
 - `quantizeParamFromServer`（beat 変更）は interval を再アームしません（tick ごとに `beat` を参照するため）。
-- `EMPTY` と `UPLOAD` / `RECORD AS` / `FIND` / `YESTERDAY` / `GET` 等で `pushStateStream` された stream は、`quantizeFromServer` / `quantizeParamFromServer` の受信時に `quantizeState.stream` へ追加されます。以後は通常のストリームと同じく `QUANTIZE` / `BEAT` の対象になります。
+- `EMPTY` と `UPLOAD` / `RECORD AS` / `FIND` / `GET` 等で `pushStateStream` された stream は、`quantizeFromServer` / `quantizeParamFromServer` の受信時に `quantizeState.stream` へ追加されます。以後は通常のストリームと同じく `QUANTIZE` / `BEAT` の対象になります。
 - 引数付き `QUANTIZE` では `CHAT` もストリーム名として指定できます（例: `QUANTIZE CHAT TRUE`, `QUANTIZE CHAT 8 TRUE`）。`QUANTIZE ALL ...` は `CHAT` と `UPLOAD` 等で追加されたストリームを含む全ストリームが対象です。
 - ある小節で `streamChunk[stream]` が未受信（`audio` 無し）または `streamFlagState[stream]` が false の場合、`quantizePlay` が呼ばれないため、その小節は発音も次バッファ要求も行われません（次にチャンクを受信するまで待ちになります）。
 

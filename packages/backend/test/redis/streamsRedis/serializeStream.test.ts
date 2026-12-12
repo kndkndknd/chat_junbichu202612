@@ -14,10 +14,18 @@ describe("serializeStream", () => {
       floating: false,
       filter: { flag: false, type: "lowpass", frequency: 1000, Q: 1, gain: 1 },
       timestamp: 1234567890,
+      faceRotation: 90,
+      faceMaskStatus: "masked",
+      faceMaskedAt: 1234567891,
+      faceMaskVersion: 1,
     };
     const json = serializeStream(buff);
     const parsed = JSON.parse(json);
     expect(parsed.audio).toBe(Buffer.from(audio).toString("base64"));
+    expect(parsed.faceRotation).toBe(90);
+    expect(parsed.faceMaskStatus).toBe("masked");
+    expect(parsed.faceMaskedAt).toBe(1234567891);
+    expect(parsed.faceMaskVersion).toBe(1);
     expect(parsed.source).toBe("CHAT");
     expect(parsed.bufferSize).toBe(8192);
     expect(parsed.timestamp).toBe(1234567890);

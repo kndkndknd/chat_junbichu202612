@@ -3,10 +3,9 @@
 バックエンド (`packages/backend`) における Redis (ioredis) を用いた永続化・キューイング実装の説明。
 ストリーム/チャットのバッファ、各種ステート、簡易カウンタを Redis 上に保持している。
 
-PLAYBACK / TIMELAPSE を MongoDB へ退避する処理と、MongoDB から「昨日の同時刻に近い録音」を
-Redis 上の `YESTERDAY` ストリームへ復元する処理 (`loadYesterdayPlayback`) が実装されている。
-ただし現在、退避処理は呼び出し元がなく、`loadYesterdayPlayback` も `scenarioItsuki` からの呼び出しが
-コメントアウトされているため、いずれも自動では動作しない (後述「MongoDB との連携」)。
+PLAYBACK / TIMELAPSE を MongoDB へ退避する処理が実装されている。
+ただし現在、退避処理は呼び出し元がなく、自動では動作しない
+(後述「MongoDB との連携」)。
 
 ---
 
@@ -40,8 +39,6 @@ Redis 上の `YESTERDAY` ストリームへ復元する処理 (`loadYesterdayPla
 │   │   client.ts          ── lazy MongoClient (singleton)  │    │
 │   │   flushStreams.ts    ── PLAYBACK / TIMELAPSE を      │    │
 │   │                          Mongo へ退避 (呼び出しなし)  │    │
-│   │   loadYesterdayPlayback.ts ── Mongo から YESTERDAY を │    │
-│   │                          Redis に復元 (呼び出しなし)  │    │
 │   └──────────────────────────────────────────────────────┘    │
 │                                                                │
 └──────────────┬───────────────────────────────────┬─────────────┘
@@ -92,9 +89,6 @@ redis.on("error", (err) => {
 | カウンタ | `counters:<name>` | string (int) | `visitor` / `leave` / `faceDetect` などのインクリメンタル数値 |
 
 既定で `streams:keys` に登録されるストリーム: `PLAYBACK`, `TIMELAPSE`, `INTERNET`, `EMPTY` (`streamsRedis.initDefaultKeys`)。
-`YESTERDAY` は既定には含まれない。`loadYesterdayPlayback` が `initKey` と `pushStateStream` を行った場合に
-動的に追加されるが、現在この関数は呼び出されていない。過去に `YESTERDAY` が Redis に保存されていれば、
-起動時の `restoreStreamListFromKeys` によって `streamList` に復元される。
 
 ---
 
@@ -166,10 +160,29 @@ PLAYBACK バッファだけが持つ、`recordEmit` の呼び出し単位を識�
 - バックエンドの `workletBufferFromClient` は PLAYBACK 分岐で `index` が来たら `buffStateType.recordIndex`
   として `streamsRedis.push("PLAYBACK", ...)` に渡す。
 - 結果として「1 回の `recordEmit` = 1 個の `recordIndex` = それに紐づく PLAYBACK バッファ群」が成立し、
-  後段の MongoDB 退避 / `YESTERDAY` 復元で同一録音セッションを切り出すキーとして使う。
+  後段の MongoDB 退避で同一録音セッションを切り出すキーとして使う。
 - `recordAsOtherEmit` (PLAYBACK 以外) には `recordIndex` を付与しない。
 
+#### PLAYBACK の保持上限
+`streams:PLAYBACK:buff` は長時間運用で無制限に増えるため、`streamsRedis.push` / `pushBatch` の後に
+`LTRIM -PLAYBACK_MAX_CHUNKS -1` を実行する。既定は 3000 チャンク（30チャンク録画で約100セッション）。
+`PLAYBACK_MAX_CHUNKS` 環境変数で変更できる。上限を超えた古いセッションは Redis から消えるため、
+Mongo 退避が必要な場合は定期実行を別途設定する。
+
 録画要求とチャンク数管理の詳細は [recordEmit.md](./recordEmit.md) を参照。
+
+#### 顔白抜き状態
+`FACE_MASK_ENABLED=true` のとき、RECORDの白抜き状態を
+`facemask:PLAYBACK:status` ハッシュに保存する。
+
+- field: `recordIndex`
+- value: `{ status, total, processed, masked, noFace, failedCount, ... }`
+- `status` は `recording` / `pending` / `processing` / `ready` / `failed`。
+- `recording` / `pending` / `processing` の `recordIndex` はPLAYBACKしない。
+- `buffStateType` には `faceRotation` / `faceMaskStatus` / `faceMaskedAt` /
+  `faceMaskVersion` が追加される。
+
+詳細は [recordFaceMask.md](./recordFaceMask.md) を参照。
 
 ### 主な API
 
@@ -246,7 +259,7 @@ CHAT ソースの `buffStateType` を `chats` キーの list に FIFO で保持�
 
 ## MongoDB との連携 (`src/mongo/`)
 
-Redis → Mongo の退避と、Mongo → Redis の `YESTERDAY` 復元処理を提供する。現在はいずれも自動実行されていない。
+Redis → Mongo の退避処理を提供する。現在は自動実行されていない。
 
 ### 接続 (`src/mongo/client.ts`)
 
@@ -278,30 +291,8 @@ export const getMongoDb = async (): Promise<Db> => { /* lazy connect */ };
 `flushPlaybackAndTimelapse()` は `PLAYBACK` → `TIMELAPSE` の順で実行。片方が失敗してももう片方は実行する
 (個別 try/catch)。現在これを呼ぶ起動経路・スケジューラは存在しない。
 
-### `YESTERDAY` 復元 (`src/mongo/loadYesterdayPlayback.ts`)
-
-`src/scenario/scenarioItsuki.ts` の `runOnce()` では、この関数の import と呼び出しが現在コメントアウトされている
-（[scenarioItsuki.ts:3,14-20](../packages/backend/src/scenario/scenarioItsuki.ts)）。手動で呼び出すか、
-コメントアウトを戻した場合に以下の処理を行う。
-
-1. `target = Date.now() - 24h`、`yStart = 昨日 00:00`、`tStart = 今日 00:00` を計算 (ローカルタイム)。
-2. `db.collection("PLAYBACK").find({ timestamp: { $gte: yStart, $lt: tStart } })` で昨日分を取得。
-3. その中から `Math.abs(doc.timestamp - target)` が最小のドキュメントを選び、その `recordIndex` を抽出。
-   - 該当が無い / `recordIndex` が未定義の場合はログを出して skip (例外は投げない)。
-4. 同じ `recordIndex` を持つ全ドキュメントを timestamp 昇順でソート。
-5. `streamsRedis.clear("YESTERDAY")` → `initKey("YESTERDAY")` → 初回のみ `pushStateStream("YESTERDAY")`
-   (`streamList` への追加 + 各 state の初期値設定)。
-6. `audio` を mongo Binary / Buffer / ArrayBuffer の何形でも ArrayBuffer に正規化したうえで
-   `streamsRedis.pushBatch("YESTERDAY", buffs)` で投入。
-
-呼び出されると「昨日の同時刻に最も近い 1 セッションぶんの PLAYBACK」が
-`streams:YESTERDAY:buff` に展開され、`YESTERDAY` ストリームとして再生対象に使える状態になる。
-
 ### 注意点
-- Mongo 接続失敗は `getMongoDb()` の Promise reject として呼び出し元へ伝搬する。`scenarioItsuki` 側の
-  try/catch も現在コメントアウトされているため、呼び出しを再開する場合は例外処理も併せて戻す必要がある。
-- `recordIndex` を持たない旧 PLAYBACK エントリ (本機能導入前のデータ) は `loadYesterdayPlayback` の
-  「closest doc に recordIndex 無し」分岐で skip される。
+- Mongo 接続失敗は `getMongoDb()` の Promise reject として呼び出し元へ伝搬する。
 - `flushStreamToMongo` は `insertMany` を 1 回で行うため、バッファが極端に大きい場合はメモリ・BSON 上限
   (16MB / ドキュメント、合計サイズに注意) に留意。長尺の音声は base64→Buffer なので Redis 側より約 25%
   ほど小さくなる (base64 の 1.33 倍が逆方向に効く)。
@@ -360,8 +351,7 @@ packages/backend/src/
 │   └── initRedis.ts                  ── REDIS CLEAR ハンドラ
 ├── mongo/
 │   ├── client.ts                     ── MongoClient シングルトン (lazy connect)
-│   ├── flushStreams.ts               ── PLAYBACK / TIMELAPSE を Mongo へ退避 (呼び出しなし)
-│   └── loadYesterdayPlayback.ts      ── Mongo から YESTERDAY を Redis へ復元 (呼び出しなし)
+│   └── flushStreams.ts               ── PLAYBACK / TIMELAPSE を Mongo へ退避 (呼び出しなし)
 ├── state/
 │   ├── index.ts                      ── 各 state を再エクスポート
 │   └── states/
@@ -396,7 +386,7 @@ packages/backend/src/
 │   │   └── uploadVideo.ts            ── PCM + 画像化した動画チャンクを pushBatch
 │   └── toPostgres/postStream.ts      ── streamsRedis から読み出し外部 PostgreSQL に POST
 ├── scenario/
-│   └── scenarioItsuki.ts             ── 25分周期で loadScenario → execScenario (yesterday 読込はコメントアウト)
+│   └── scenarioItsuki.ts             ── 25分周期で loadScenario → execScenario
 ├── cmd/splitSpace/
 │   ├── index.ts                      ── CLEAR / REDIS CLEAR などの分岐
 │   └── splitToPostgres.ts            ── INSERT (stream) (place) (date) を postStream に橋渡し

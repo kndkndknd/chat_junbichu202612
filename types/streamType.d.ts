@@ -12,6 +12,10 @@ export type buffStateType = {
   timestamp?: number;
   recordIndex?: number;
   id?: string;
+  faceRotation?: 0 | 90 | 270;
+  faceMaskStatus?: "masked" | "no_face" | "failed";
+  faceMaskedAt?: number;
+  faceMaskVersion?: number;
 };
 
 export type buffArrayType = {

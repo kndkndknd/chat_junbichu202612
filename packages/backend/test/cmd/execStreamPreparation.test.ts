@@ -46,6 +46,7 @@ import { streamState } from "../../src/state";
 describe("execStreamPreparation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    execStreamMock.mockResolvedValue(true);
     streamState.target = {};
   });
 
@@ -86,6 +87,13 @@ describe("execStreamPreparation", () => {
       undefined,
       "c2",
     );
+  });
+
+  test("execStream が再生しなかった場合は読み上げない", async () => {
+    execStreamMock.mockResolvedValue(false);
+    await execStreamPreparation("PLAYBACK", "requester");
+
+    expect(voiceEmitMock).not.toHaveBeenCalled();
   });
 
   test("target 未指定なら stream client を target 配列へ追加する", async () => {

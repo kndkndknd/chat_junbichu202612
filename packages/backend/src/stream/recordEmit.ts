@@ -2,6 +2,7 @@ import { currentState, cmdState } from "../state";
 import { pushStateStream } from "./pushStateStream";
 import { streamsRedis } from "../redis/streamsRedis";
 import { recordReqEmit, voiceEmit } from "../socket/ioEmit";
+import { faceMaskService } from "../faceMask";
 
 let recordIndex = 0;
 
@@ -27,30 +28,83 @@ export const initRecordIndex = async (): Promise<void> => {
 // 録画は時間ではなく、クライアントが送信する録画チャンク数で区切る。
 export const RECORD_CHUNK_COUNT = 30;
 
+// 30チャンクが届かない場合（切断・AudioContext suspend・録画対象の不在など）に
+// RECORD が恒久 true にならないための保険。チャンク間隔を約500msと見積もる。
+export const RECORD_FALLBACK_MS = RECORD_CHUNK_COUNT * 500 + 5_000;
+
 type RecordWindow = {
   source: string;
   index?: number;
   chunkCount: number;
+  // target 指定時は、その端末以外のチャンクを数えない。
+  target?: string;
   // クライアントごとの受信チャンク数。全端末へ録画要求しても合算で
   // 早く終わらないよう、端末単位で数える。いずれかの端末が規定数に
   // 達した時点で録画ウィンドウを閉じる（各端末は自分で 30 個で止まる）。
   received: Map<string, number>;
+  timer: ReturnType<typeof setTimeout> | null;
 };
 
 let recordWindow: RecordWindow | null = null;
 
-const startRecordWindow = (source: string, index?: number): void => {
-  recordWindow = {
+const clearRecordTimer = (window: RecordWindow | null): void => {
+  if (window?.timer === null || window?.timer === undefined) return;
+  clearTimeout(window.timer);
+  window.timer = null;
+};
+
+const startRecordWindow = (
+  source: string,
+  index?: number,
+  target?: string,
+): void => {
+  // 新しい録画要求で前のウィンドウを置き換える場合、前のindexも
+  // 白抜きジョブの完了判定へ進める。
+  if (recordWindow?.index !== undefined) {
+    void faceMaskService.finishRecording(recordWindow.index);
+  }
+  clearRecordTimer(recordWindow);
+  const window: RecordWindow = {
     source,
     index,
+    target,
     chunkCount: RECORD_CHUNK_COUNT,
     received: new Map(),
+    timer: null,
   };
+  window.timer = setTimeout(() => {
+    if (recordWindow !== window) return;
+    recordWindow = null;
+    currentState.RECORD = false;
+    if (index !== undefined) {
+      void faceMaskService.finishRecording(index);
+    }
+    console.warn(
+      `[recordEmit] record window timed out (source=${source}, index=${index})`,
+    );
+  }, RECORD_FALLBACK_MS);
+  (window.timer as { unref?: () => void }).unref?.();
+  recordWindow = window;
 };
 
 export const cancelRecordWindow = (): void => {
+  const window = recordWindow;
+  clearRecordTimer(window);
   recordWindow = null;
   currentState.RECORD = false;
+  if (window?.index !== undefined) {
+    void faceMaskService.finishRecording(window.index);
+  }
+};
+
+// 録画対象の端末が切断したら、その録画ウィンドウを閉じる。
+// 全端末録画の場合は他の端末が継続できるため、target 指定時だけ対象にする。
+export const handleRecordClientDisconnect = (clientId: string): void => {
+  const window = recordWindow;
+  if (window === null) return;
+  if (window.target !== clientId) return;
+  console.warn(`[recordEmit] record target disconnected: ${clientId}`);
+  cancelRecordWindow();
 };
 
 // クライアントから届いた録画チャンクを数え、規定数に達したら RECORD を戻す。
@@ -61,6 +115,8 @@ export const recordChunkReceived = (
 ): void => {
   const window = recordWindow;
   if (window === null || window.source !== source) return;
+  // target 指定時は対象端末のチャンクだけを数える。
+  if (window.target !== undefined && window.target !== clientId) return;
   // index 付きの録画要求（PLAYBACK）は、古い index のチャンクを数えない。
   if (window.index !== undefined && window.index !== index) return;
 
@@ -68,6 +124,7 @@ export const recordChunkReceived = (
   window.received.set(clientId, count);
   if (count < window.chunkCount) return;
 
+  clearRecordTimer(window);
   recordWindow = null;
   currentState.RECORD = false;
 };
@@ -77,13 +134,14 @@ export const recordEmit = (target?: string, textPrint?: boolean) => {
   // if (!currentState.RECORD) {
   currentState.RECORD = true;
   const index = recordIndex;
-  startRecordWindow("PLAYBACK", index);
+  void faceMaskService.beginRecording(index);
+  startRecordWindow("PLAYBACK", index, target);
   if (target && target !== undefined) {
     console.log(`target: ${target}`);
-    recordReqEmit({source: "PLAYBACK", chunkCount: RECORD_CHUNK_COUNT, index: index, textPrint: textPrint ?? true}, target);
+    recordReqEmit({source: "PLAYBACK", chunkCount: RECORD_CHUNK_COUNT, timeout: RECORD_FALLBACK_MS, index: index, textPrint: textPrint ?? true}, target);
   } else {
     console.log("all");
-    recordReqEmit({source: "PLAYBACK", chunkCount: RECORD_CHUNK_COUNT, index: index});
+    recordReqEmit({source: "PLAYBACK", chunkCount: RECORD_CHUNK_COUNT, timeout: RECORD_FALLBACK_MS, index: index, textPrint: textPrint ?? true});
   }
   recordIndex++;
   // クライアントは受信したチャンク数で録画を止める。サーバ側も同じ数を
@@ -106,19 +164,28 @@ export const recordAsOtherEmit = (
     console.warn("TIMELAPSE is not recorded");
     return;
   }
+  // PLAYBACK は recordIndex の採番が必要。通常の RECORD 経路に寄せる。
+  if (source === "PLAYBACK") {
+    if (!currentState.RECORD) {
+      recordEmit(target);
+    } else {
+      cancelRecordWindow();
+    }
+    return;
+  }
 
   console.log("target", target);
   if (!currentState.RECORD) {
     console.log(`start record as ${source}`);
     currentState.RECORD = true;
-    startRecordWindow(source);
+    startRecordWindow(source, undefined, target);
     pushStateStream(source);
     if (target && target !== undefined) {
       console.log(`target: ${target}`);
-      recordReqEmit({source: source, chunkCount: RECORD_CHUNK_COUNT}, target);
+      recordReqEmit({source: source, chunkCount: RECORD_CHUNK_COUNT, timeout: RECORD_FALLBACK_MS}, target);
     } else {
       console.log("all");
-      recordReqEmit({source: source, chunkCount: RECORD_CHUNK_COUNT});
+      recordReqEmit({source: source, chunkCount: RECORD_CHUNK_COUNT, timeout: RECORD_FALLBACK_MS});
     }
     if (cmdState.VOICE.length > 0) {
       cmdState.VOICE.forEach((element) => {

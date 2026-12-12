@@ -32,6 +32,8 @@ import {
 } from "./scenario/scenarioItsuki";
 import { synthesizeVoice } from "./voice/synthesizeVoice";
 import { faceMaskHandler } from "./removeFaceImage/faceMaskRoute";
+import { faceMaskService } from "./faceMask";
+import { faceMaskStatusHandlers } from "./faceMask/statusRoute";
 import {
   disableNightMode,
   enableNightMode,
@@ -58,7 +60,13 @@ app.use(Express.static(path.join(__dirname, "..", "static")));
 app.use(favicon(path.join(__dirname, "..", "lib/favicon.ico")));
 
 const allowCrossDomain = function (req, res, next) {
-  res.header("Access-Control-Allow-Origin", "*");
+  // face-mask はカメラ画像を返すため、ブラウザからの cross-origin 読み取りを
+  // 許可しない。Bearer トークン必須の API なので、CORS を付けない。
+  const isFaceMask =
+    req.path === "/api/face-mask" || req.path.startsWith("/api/face-mask/");
+  if (!isFaceMask) {
+    res.header("Access-Control-Allow-Origin", "*");
+  }
   res.header("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE");
   res.header(
     "Access-Control-Allow-Headers",
@@ -66,7 +74,7 @@ const allowCrossDomain = function (req, res, next) {
   );
   // intercept OPTIONS method
   if ("OPTIONS" === req.method) {
-    res.sendStatus(200);
+    res.sendStatus(isFaceMask ? 404 : 200);
   } else {
     next();
   }
@@ -334,6 +342,13 @@ app.post("/api/parameter/reset", function (req, res) {
 // Redis の chats 最新フレームをSwiftで白抜きする。
 // 画像はリクエスト本文に含めないため、Express.json() の100KB上限は変更しない。
 app.post("/api/face-mask", faceMaskHandler);
+app.get("/api/face-mask/health", faceMaskStatusHandlers.health);
+app.get("/api/face-mask/records", faceMaskStatusHandlers.list);
+app.get("/api/face-mask/records/:recordIndex", faceMaskStatusHandlers.get);
+app.post(
+  "/api/face-mask/records/:recordIndex/retry",
+  faceMaskStatusHandlers.retry,
+);
 
 // Redis 上の streamBuffer を Mongo へ取り込む（scripts/redisToMongo.ts 相当）。
 // body.stream を省略すると PLAYBACK / TIMELAPSE の両方を取り込む。
@@ -383,6 +398,8 @@ loadAllStates()
   })
   .then(() => initStreams())
   .then(() => {
+    // 前回プロセスの録画状態を復旧し、未処理のrecordIndexを再キューする。
+    void faceMaskService.init();
     // 起動時点で夜間ウィンドウ内なら即 ON。以降 1 分ごとに境界を判定する。
     startNightModeSchedule();
   })

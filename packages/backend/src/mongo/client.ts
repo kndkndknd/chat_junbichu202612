@@ -20,3 +20,12 @@ export const getMongoDb = async (): Promise<Db> => {
   await connected;
   return client!.db(dbName);
 };
+
+// スクリプトが接続を保持したまま終了しないように、明示的に閉じる。
+export const closeMongo = async (): Promise<void> => {
+  if (client) {
+    await client.close();
+  }
+  client = null;
+  connected = null;
+};

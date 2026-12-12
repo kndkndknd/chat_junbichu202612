@@ -51,13 +51,13 @@ export const execStreamPreparation = async (
       (targetId !== undefined && targetId.length === 1
         ? targetId[0]
         : undefined);
-    execStream(
+    const played = await execStream(
       source,
       from ?? undefined,
       undefined,
       index,
       resolvedTarget,
     );
-    voiceEmit(source, id);
+    if (played) voiceEmit(source, id);
   }
 };

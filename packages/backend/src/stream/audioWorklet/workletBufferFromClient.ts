@@ -2,8 +2,9 @@ import { streamsRedis, streamList } from "../../data";
 import { chatReceive } from "../chatReceive";
 import { buffStateType } from "../../../../../types";
 import { pushStateStream } from "../pushStateStream";
-import { streamState } from "../../state";
+import { clientState, streamState } from "../../state";
 import { recordChunkReceived } from "../recordEmit";
+import { faceMaskService } from "../../faceMask";
 
 export const workletBufferFromClient = async (
   data: {
@@ -41,6 +42,7 @@ export const workletBufferFromClient = async (
     chatReceive(buff);
   } else if (data.source === "PLAYBACK") {
     const bufferSize = data.bufferSize || streamState.basisBufferSize;
+    const faceRotation = clientState.client[id]?.faceRotation ?? 0;
     await streamsRedis.push("PLAYBACK", {
       source: "PLAYBACK",
       audio: data.audio,
@@ -48,8 +50,12 @@ export const workletBufferFromClient = async (
       bufferSize,
       duration: bufferSize / 44100,
       ...(data.index !== undefined ? { recordIndex: data.index } : {}),
+      faceRotation,
     });
     const idx = await streamsRedis.incrementIndex("PLAYBACK");
+    if (data.index !== undefined) {
+      void faceMaskService.noteChunk(data.index);
+    }
     console.log("RECORD length: " + idx, "recordIndex:", data.index);
   } else {
     if (!(await streamsRedis.hasKey(data.source))) {

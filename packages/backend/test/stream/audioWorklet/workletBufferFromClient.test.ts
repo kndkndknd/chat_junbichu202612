@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { chatReceiveMock } = vi.hoisted(() => ({
+const { chatReceiveMock, faceMaskMock } = vi.hoisted(() => ({
   chatReceiveMock: vi.fn(),
+  faceMaskMock: {
+    noteChunk: vi.fn(async () => undefined),
+  },
 }));
 
 vi.mock("../../../src/stream/chatReceive", () => ({
@@ -21,6 +24,14 @@ vi.mock("../../../src/stream/pushStateStream", () => ({
 }));
 vi.mock("../../../src/state", () => ({
   streamState: { basisBufferSize: 8192 },
+  clientState: {
+    client: {
+      "client-1": { faceRotation: 90 },
+    },
+  },
+}));
+vi.mock("../../../src/faceMask", () => ({
+  faceMaskService: faceMaskMock,
 }));
 
 import { workletBufferFromClient } from "../../../src/stream/audioWorklet/workletBufferFromClient";
@@ -58,6 +69,29 @@ describe("workletBufferFromClient", () => {
     );
 
     expect(chatReceiveMock).not.toHaveBeenCalled();
+  });
+
+  test("PLAYBACK は faceRotation を保存し、チャンク到着を通知する", async () => {
+    const audio = new Float32Array(8192).buffer;
+    await workletBufferFromClient(
+      {
+        video: "data:image/jpeg;base64,abc",
+        audio,
+        source: "PLAYBACK",
+        bufferSize: 8192,
+        index: 5,
+      },
+      "client-1",
+    );
+
+    expect(streamsRedis.push).toHaveBeenCalledWith(
+      "PLAYBACK",
+      expect.objectContaining({
+        recordIndex: 5,
+        faceRotation: 90,
+      }),
+    );
+    expect(faceMaskMock.noteChunk).toHaveBeenCalledWith(5);
   });
 
   test("TIMELAPSE は記録しない", async () => {
