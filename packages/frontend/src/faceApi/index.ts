@@ -6,6 +6,11 @@ import {
   selectExpression,
   type FaceExpression,
 } from "./faceSelection";
+import {
+  normalizeFaceRotation,
+  rotatedDimensions,
+  type FaceRotation,
+} from "./rotation";
 
 const MODEL_URL = "/models";
 // 顔の向きの許容範囲。鼻先が顔の中心からこの割合以内なら「正面に近い」とみなす（正面±40%）。
@@ -21,6 +26,15 @@ const FRONTAL_CONFIRM_MS = 200;
 const DETECT_INTERVAL_MS = 300;
 
 let overlayCanvas: HTMLCanvasElement | null = null;
+// 検出用に回転したフレームを描くオフスクリーンキャンバス。
+// 回転なし（0）のときは video を直接使うため生成しない。
+let detectionCanvas: HTMLCanvasElement | null = null;
+// 回転モード時に、生カメラの向きへ戻したワイヤーフレームを描くキャンバス。
+let landmarkCanvas: HTMLCanvasElement | null = null;
+// 検出前にフレームへ適用する時計回りの回転角。
+let faceRotation: FaceRotation = 0;
+// 回転角が変わるたびに進める世代番号。推論中の古い結果を破棄するために使う。
+let faceRotationGeneration = 0;
 let active = false;
 let modelsLoaded = false;
 // モデルのロードは複数回の init で共有する。
@@ -133,6 +147,23 @@ export function blockFaceDetection(durationMs: number): void {
   faceDetectBlockedUntil = Date.now() + durationMs;
 }
 
+/**
+ * 検出前にフレームへ適用する回転角を設定する。
+ * 0 は補正なし、90 / 270 は時計回りの角度。
+ * 向きが変わると正面確認の途中経過は無効になるため、追跡状態を破棄する。
+ */
+export function setFaceRotation(rotation: unknown): void {
+  const next = normalizeFaceRotation(rotation);
+  if (next === faceRotation) return;
+  faceRotation = next;
+  faceRotationGeneration++;
+  resetFaceDetectionTracking();
+  if (overlayCanvas) {
+    const ctx = overlayCanvas.getContext("2d");
+    ctx?.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  }
+}
+
 export async function initFaceDetection(): Promise<void> {
   if (active) return;
   const session = ++sessionId;
@@ -210,6 +241,99 @@ async function detectLoop(): Promise<void> {
   }
 }
 
+/**
+ * 検出へ渡す入力を返す。回転なしなら video をそのまま使い、
+ * 90 / 270 度ならオフスクリーンキャンバスへ回転して描画する。
+ */
+function buildDetectionInput(
+  video: HTMLVideoElement,
+  rotation: FaceRotation,
+): HTMLVideoElement | HTMLCanvasElement {
+  if (rotation === 0) return video;
+
+  const { width, height } = rotatedDimensions(
+    video.videoWidth,
+    video.videoHeight,
+    rotation,
+  );
+  if (width <= 0 || height <= 0) return video;
+
+  if (!detectionCanvas) {
+    detectionCanvas = document.createElement("canvas");
+  }
+  if (detectionCanvas.width !== width || detectionCanvas.height !== height) {
+    detectionCanvas.width = width;
+    detectionCanvas.height = height;
+  }
+
+  const ctx = detectionCanvas.getContext("2d");
+  if (!ctx) return video;
+
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+  if (rotation === 90) {
+    // 時計回りに90度。canvas.width は元フレームの高さ。
+    ctx.translate(width, 0);
+    ctx.rotate(Math.PI / 2);
+  } else {
+    // 時計回りに270度（反時計回りに90度）。canvas.height は元フレームの幅。
+    ctx.translate(0, height);
+    ctx.rotate(-Math.PI / 2);
+  }
+  ctx.drawImage(video, 0, 0);
+  ctx.restore();
+
+  return detectionCanvas;
+}
+
+type FaceLandmarkDrawInput = Parameters<
+  typeof faceapi.draw.drawFaceLandmarks
+>[1];
+
+/**
+ * 回転後フレーム座標のランドマークを、生カメラの向きへ戻して描画する。
+ * 検出時と逆方向へ回転し、元フレームを表示サイズへ拡大した座標系に合わせる。
+ */
+function drawRotatedFaceLandmarks(
+  ctx: CanvasRenderingContext2D,
+  detections: FaceLandmarkDrawInput,
+  video: HTMLVideoElement,
+  displaySize: { width: number; height: number },
+  rotation: FaceRotation,
+): void {
+  const videoWidth = video.videoWidth;
+  const videoHeight = video.videoHeight;
+  if (videoWidth <= 0 || videoHeight <= 0) return;
+
+  const rotated = rotatedDimensions(videoWidth, videoHeight, rotation);
+  if (!landmarkCanvas) landmarkCanvas = document.createElement("canvas");
+  if (landmarkCanvas.width !== displaySize.width) {
+    landmarkCanvas.width = displaySize.width;
+  }
+  if (landmarkCanvas.height !== displaySize.height) {
+    landmarkCanvas.height = displaySize.height;
+  }
+
+  const landmarkCtx = landmarkCanvas.getContext("2d");
+  if (!landmarkCtx) return;
+
+  landmarkCtx.setTransform(1, 0, 0, 1, 0, 0);
+  landmarkCtx.clearRect(0, 0, displaySize.width, displaySize.height);
+  landmarkCtx.save();
+  // 回転後フレーム座標 -> 生フレーム座標 -> 表示座標。
+  landmarkCtx.translate(displaySize.width / 2, displaySize.height / 2);
+  landmarkCtx.rotate(rotation === 90 ? -Math.PI / 2 : Math.PI / 2);
+  landmarkCtx.scale(
+    displaySize.width / videoWidth,
+    displaySize.height / videoHeight,
+  );
+  landmarkCtx.translate(-rotated.width / 2, -rotated.height / 2);
+  faceapi.draw.drawFaceLandmarks(landmarkCanvas, detections);
+  landmarkCtx.restore();
+
+  ctx.drawImage(landmarkCanvas, 0, 0);
+}
+
 // 1周期分の検出・描画・判定。例外は detectLoop 側で処理する。
 async function detectOnce(
   canvas: HTMLCanvasElement,
@@ -232,13 +356,27 @@ async function detectOnce(
 
     faceapi.matchDimensions(canvas, displaySize);
 
+    // カメラ設置向きに合わせて検出用フレームを回転する。
+    // 検出結果は回転後フレームの座標系になるが、正面判定には
+    // 正立したランドマークが必要なため、この座標系のまま使う。
+    // 推論中に回転角が変わった場合は、この周期の結果を破棄する。
+    const detectionRotation = faceRotation;
+    const detectionGeneration = faceRotationGeneration;
+    const detectionInput = buildDetectionInput(video, detectionRotation);
     const detections = await faceapi
-      .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+      .detectAllFaces(detectionInput, new faceapi.TinyFaceDetectorOptions())
       .withFaceLandmarks(true)
       .withFaceExpressions();
 
-    // 推論中に stopFaceDetection() / 再 init された古い周期は、描画も送信もしない。
-    if (!active || session !== sessionId) return;
+    // 推論中に stopFaceDetection() / 再 init / 回転角変更された古い周期は、
+    // 描画も送信もしない。
+    if (
+      !active ||
+      session !== sessionId ||
+      detectionGeneration !== faceRotationGeneration
+    ) {
+      return;
+    }
 
     const resized = faceapi.resizeResults(detections, displaySize);
 
@@ -251,7 +389,18 @@ async function detectOnce(
     let box: { x: number; width: number; height: number } | undefined;
 
     if (primary) {
-      faceapi.draw.drawFaceLandmarks(canvas, resized);
+      if (detectionRotation === 0) {
+        faceapi.draw.drawFaceLandmarks(canvas, resized);
+      } else {
+        // 回転モードでは、生カメラの向きに合わせてワイヤーフレームも回転する。
+        drawRotatedFaceLandmarks(
+          ctx,
+          detections,
+          video,
+          displaySize,
+          detectionRotation,
+        );
+      }
       const { x, width, height } = primary.detection.box;
       box = { x, width, height };
 

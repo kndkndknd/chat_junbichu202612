@@ -33,12 +33,23 @@ vi.mock("../../src/state", () => ({
   socketState: { socket: { emit: mocks.emit } },
 }));
 
-import { initFaceDetection, stopFaceDetection } from "../../src/faceApi";
+import {
+  initFaceDetection,
+  setFaceRotation,
+  stopFaceDetection,
+} from "../../src/faceApi";
+import { canvasElement } from "../../src/canvasEvent/canvasElement";
 
 const context = {
   clearRect: vi.fn(),
   fillRect: vi.fn(),
   drawImage: vi.fn(),
+  translate: vi.fn(),
+  rotate: vi.fn(),
+  scale: vi.fn(),
+  setTransform: vi.fn(),
+  save: vi.fn(),
+  restore: vi.fn(),
 };
 
 const canvas = {
@@ -61,6 +72,7 @@ describe("faceApi detectLoop", () => {
     mocks.resizeResults.mockClear();
     mocks.drawFaceLandmarks.mockClear();
     mocks.emit.mockClear();
+    Object.values(context).forEach((fn) => fn.mockClear());
 
     (globalThis as any).window.innerWidth = 1280;
     (globalThis as any).window.innerHeight = 720;
@@ -72,6 +84,7 @@ describe("faceApi detectLoop", () => {
   });
 
   afterEach(() => {
+    setFaceRotation(0);
     stopFaceDetection();
     vi.runOnlyPendingTimers();
     errorSpy.mockRestore();
@@ -166,6 +179,82 @@ describe("faceApi detectLoop", () => {
       "faceDetectFromClient",
       expect.objectContaining({ detected: true }),
     );
+  });
+
+  it("90度モードでは検出入力とワイヤーフレームを回転する", async () => {
+    mockDetections([frontalFace()]);
+    setFaceRotation(90);
+
+    await initFaceDetection();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.detectAllFaces).toHaveBeenCalled();
+    const input = mocks.detectAllFaces.mock.calls[0][0];
+    expect(input).not.toBe(canvasElement.video);
+    expect(context.translate).toHaveBeenCalled();
+    expect(context.rotate).toHaveBeenCalledWith(Math.PI / 2);
+    // ワイヤーフレームは生カメラの向きへ戻すため、逆方向に回転して描く。
+    expect(context.rotate).toHaveBeenCalledWith(-Math.PI / 2);
+    expect(mocks.drawFaceLandmarks).toHaveBeenCalledWith(canvas, [
+      expect.anything(),
+    ]);
+    expect(context.drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+  });
+
+  it("270度モードでは逆方向に回転したキャンバスを使う", async () => {
+    mockDetections([frontalFace()]);
+    setFaceRotation(270);
+
+    await initFaceDetection();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.detectAllFaces).toHaveBeenCalled();
+    // 検出入力は反時計回り、ワイヤーフレームは生カメラへ戻すため時計回り。
+    expect(context.rotate).toHaveBeenCalledWith(-Math.PI / 2);
+    expect(context.rotate).toHaveBeenCalledWith(Math.PI / 2);
+    expect(mocks.drawFaceLandmarks).toHaveBeenCalled();
+  });
+
+  it("0度モードでは video をそのまま検出し、ワイヤーフレームを正立描画する", async () => {
+    mockDetections([frontalFace()]);
+
+    await initFaceDetection();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.detectAllFaces).toHaveBeenCalledWith(
+      canvasElement.video,
+      expect.anything(),
+    );
+    expect(mocks.drawFaceLandmarks).toHaveBeenCalledWith(canvas, [
+      expect.anything(),
+    ]);
+    expect(context.rotate).not.toHaveBeenCalled();
+  });
+
+  it("推論中に回転角が変わった結果は破棄する", async () => {
+    let resolveDetections!: (faces: unknown[]) => void;
+    mocks.detectAllFaces.mockImplementation(() => ({
+      withFaceLandmarks: () => ({
+        withFaceExpressions: () =>
+          new Promise<unknown[]>((resolve) => {
+            resolveDetections = resolve;
+          }),
+      }),
+    }));
+
+    await initFaceDetection();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.detectAllFaces).toHaveBeenCalledTimes(1);
+
+    // 90 -> 0 -> 90 のように値が戻っても、推論中の変更は破棄する。
+    setFaceRotation(90);
+    setFaceRotation(0);
+    setFaceRotation(90);
+    resolveDetections([frontalFace()]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.drawFaceLandmarks).not.toHaveBeenCalled();
+    expect(mocks.emit).not.toHaveBeenCalled();
   });
 
   it("推論が1回失敗しても次の周期で検出を続ける", async () => {

@@ -1,6 +1,6 @@
 # removeFace 画像モード / chat_dev 連携設計
 
-- Status: **Implemented（実装済み・未コミット）**
+- Status: **Implemented（junbichu に実装済み）**
 - Date: 2026-11-28
 - 対象:
   - `removeFace`（Swift / macOS Vision）
@@ -12,7 +12,8 @@
 
 ## 0. 実装状況
 
-2026-11-28 時点で、本設計に基づく実装とテストを完了した（未コミット）。
+2026-11-28 時点で本設計に基づく実装とテストを完了し、junbichu にコミット済み。
+Linux でもテストが通るよう platform 判定は注入可能にしている。
 
 ### 実装ファイル
 
@@ -53,13 +54,17 @@
 ```dotenv
 REMOVE_FACE_ENABLED=true
 REMOVE_FACE_BIN=/Users/knd/removeFace/.build/remove-faces
+REMOVE_FACE_TOKEN=change-me
 ```
 
 SwiftとNode.jsは同一Mac上で動かす。`REMOVE_FACE_ENABLED` の既定値は `false` のため、未設定時は503を返す。
+`REMOVE_FACE_TOKEN` が未設定の場合も503を返し、無認証では公開しない。API 呼び出しには
+`Authorization: Bearer <token>` が必要。
 
 ### 未実装・残課題
 
-- HTTPエンドポイントの認証・レート制限（現状はサービス内の同時実行数と待ち行列のみ）
+- HTTPエンドポイントの認証・レート制限は Bearer トークンとIP単位の簡易制限で実装済み。
+  より厳密な監査ログ・分散レート制限は残課題。
 - `chats` がFIFOで再生に消費される場合の安定した最新スナップショット
 - 本番バイナリの配置・署名・公証
 - 36MBのJSONレスポンスに対するnginx/クライアント側の上限確認
@@ -198,8 +203,9 @@ POST /api/face-mask
 
 - 画像はリクエスト本文に含めない
 - 画像はNodeがRedisから取得する
-- 認証・アクセス制御は既存のHTTPサーバーの方針に従う
-- 新たに無認証の公開エンドポイントを追加しない
+- `Authorization: Bearer <REMOVE_FACE_TOKEN>` を必須にする
+- `REMOVE_FACE_TOKEN` 未設定時は503。無認証では公開しない
+- ブラウザからの cross-origin 読み取りを避けるため、このルートだけ CORS を付けない
 
 ### 4.2 リクエスト
 
@@ -268,7 +274,7 @@ Content-Type: application/json; charset=utf-8
 | 422 | `SNAPSHOT_INVALID` | JPEG Data URLでない、画像が壊れている |
 | 503 | `SERVICE_DISABLED` | macOS以外、または機能が無効 |
 | 503 | `BUSY` | 同時実行数・待ち行列の上限超過 |
-| 504 | `PROCESS_TIMEOUT` | Swiftの処理がタイムアウト |
+| 504 | `TIMEOUT` | Swiftの処理がタイムアウト |
 | 500 | `INTERNAL_ERROR` | 想定外のエラー |
 
 エラーメッセージにRedisの生データ、Base64、子プロセスのstderr全体を含めない。
@@ -595,6 +601,8 @@ HTTPルートは `packages/backend/src/app.ts` に追加する。既存の `Expr
 | --- | --- | --- |
 | `REMOVE_FACE_ENABLED` | `false` | 機能の有効化 |
 | `REMOVE_FACE_BIN` | なし | Swiftバイナリの絶対パス。有効時は必須 |
+| `REMOVE_FACE_TOKEN` | なし | Bearer 認証トークン。有効時は必須。未設定なら503 |
+| `REMOVE_FACE_RATE_LIMIT_PER_MINUTE` | `10` | IP単位のレート制限 |
 | `REMOVE_FACE_TIMEOUT_MS` | `60000` | 1リクエストのタイムアウト |
 | `REMOVE_FACE_MAX_INPUT_BYTES` | `33554432` | Swift入力JSONの上限（32MiB） |
 | `REMOVE_FACE_MAX_BASE64_BYTES` | `29360128` | Redisから取得するBase64画像の上限（28MiB） |
@@ -797,10 +805,11 @@ app.post("/api/face-mask", async (req, res) => {
 
 ### 9.4 認証・レート制限
 
-- 既存のHTTPS/WSSの保護に従う。
-- 新エンドポイントを無認証で公開しない。
+- `REMOVE_FACE_TOKEN` による Bearer 認証を必須にする。未設定なら503。
+- 無認証の公開エンドポイントにしない。
 - 同時実行1、待ち行列4を超えたら503。
-- 必要ならIP単位のレート制限を追加する。
+- IP単位で既定10リクエスト/分のレート制限を設ける（`REMOVE_FACE_RATE_LIMIT_PER_MINUTE`）。
+- face-mask ルートだけ CORS を付けない。
 
 ---
 

@@ -32,10 +32,16 @@ describe("faceMaskHandler", () => {
     }));
     const handler = createFaceMaskHandler({
       maxBase64Bytes: 1024,
+      authToken: "test-token",
       getSnapshot,
       maskImage,
+      rateLimit: () => true,
     });
-    const req: any = { body: { requestId: "req-route" } };
+    const req: any = {
+      body: { requestId: "req-route" },
+      get: () => "Bearer test-token",
+      socket: { remoteAddress: "127.0.0.1" },
+    };
     const res = makeResponse();
 
     await handler(req, res);
@@ -59,6 +65,7 @@ describe("faceMaskHandler", () => {
   test("スナップショット不在を 409 に変換する", async () => {
     const handler = createFaceMaskHandler({
       maxBase64Bytes: 1024,
+      authToken: "test-token",
       getSnapshot: vi.fn(async () => {
         throw new RemoveFaceImageError(
           "SNAPSHOT_NOT_FOUND",
@@ -66,8 +73,13 @@ describe("faceMaskHandler", () => {
         );
       }),
       maskImage: vi.fn(),
+      rateLimit: () => true,
     });
-    const req: any = { body: {} };
+    const req: any = {
+      body: {},
+      get: () => "Bearer test-token",
+      socket: { remoteAddress: "127.0.0.1" },
+    };
     const res = makeResponse();
 
     await handler(req, res);
@@ -85,15 +97,84 @@ describe("faceMaskHandler", () => {
     const maskImage = vi.fn();
     const handler = createFaceMaskHandler({
       maxBase64Bytes: 1024,
+      authToken: "test-token",
       getSnapshot: vi.fn(),
       maskImage,
+      rateLimit: () => true,
     });
-    const req: any = { body: { requestId: 123 } };
+    const req: any = {
+      body: { requestId: 123 },
+      get: () => "Bearer test-token",
+      socket: { remoteAddress: "127.0.0.1" },
+    };
     const res = makeResponse();
 
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
     expect(maskImage).not.toHaveBeenCalled();
+  });
+
+  test("トークン未設定なら 503 にし、スナップショットを読まない", async () => {
+    const getSnapshot = vi.fn();
+    const handler = createFaceMaskHandler({
+      maxBase64Bytes: 1024,
+      authToken: null,
+      getSnapshot,
+      maskImage: vi.fn(),
+      rateLimit: () => true,
+    });
+    const req: any = { body: {}, get: () => "" };
+    const res = makeResponse();
+
+    await handler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(getSnapshot).not.toHaveBeenCalled();
+  });
+
+  test("Bearer トークンが無効なら 401 にし、スナップショットを読まない", async () => {
+    const getSnapshot = vi.fn();
+    const handler = createFaceMaskHandler({
+      maxBase64Bytes: 1024,
+      authToken: "test-token",
+      getSnapshot,
+      maskImage: vi.fn(),
+      rateLimit: () => true,
+    });
+    const req: any = {
+      body: {},
+      get: () => "Bearer wrong-token",
+      socket: { remoteAddress: "127.0.0.1" },
+    };
+    const res = makeResponse();
+
+    await handler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(getSnapshot).not.toHaveBeenCalled();
+  });
+
+  test("レート制限を超えたら 429 にし、スナップショットを読まない", async () => {
+    const getSnapshot = vi.fn();
+    const handler = createFaceMaskHandler({
+      maxBase64Bytes: 1024,
+      authToken: "test-token",
+      getSnapshot,
+      maskImage: vi.fn(),
+      rateLimit: () => false,
+    });
+    const req: any = {
+      body: {},
+      get: () => "Bearer test-token",
+      socket: { remoteAddress: "127.0.0.1" },
+    };
+    const res = makeResponse();
+
+    await handler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.set).toHaveBeenCalledWith("Retry-After", "60");
+    expect(getSnapshot).not.toHaveBeenCalled();
   });
 });

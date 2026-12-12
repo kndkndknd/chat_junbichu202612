@@ -6,6 +6,8 @@ import { clientState } from "../state";
 import { broadcastClientSettings } from "../clientSetting/clientSettingsEmit";
 import { stopScenarioItsuki } from "../scenario/scenarioItsuki";
 import { stopAllScenarioTimers } from "../scenario/execScenario";
+import { execStop } from "../cmd/execStop";
+import { endWebRtcCall } from "../webRTC/callSession";
 import {
   blackModeEmit,
   masterMuteEmit,
@@ -35,13 +37,19 @@ export const enableNightMode = (): void => {
   stopScenarioItsuki();
   stopAllScenarioTimers();
 
-  // 3. timelapse によるバッファ収集を停止する（フロントの timelapseState.flag を false に）。
+  // 3. 手動開始されたストリーム・録画も停止する。
+  //    source を空にして STOP の読み上げを抑止する。
+  execStop("", "ALL");
+  // 通話は出力ミュートだけでは送信トラックが止まらないため、明示的に終了する。
+  endWebRtcCall("nightMode");
+
+  // 4. timelapse によるバッファ収集を停止する（フロントの timelapseState.flag を false に）。
   timelapseEmit("FALSE");
 
-  // 4. すべての端末を BLACK モードにする。
+  // 5. すべての端末を BLACK モードにする。
   blackModeEmit(true);
 
-  // 5. すべての端末の音声出力をミュートする。
+  // 6. すべての端末の音声出力をミュートする。
   masterMuteEmit(true);
 
   nightModeActive = true;

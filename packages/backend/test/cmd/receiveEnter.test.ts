@@ -46,6 +46,23 @@ describe("receiveEnter", () => {
     expect(execEnter).toHaveBeenCalledWith("FACEDETECT", "c1");
   });
 
+  it("90DEG / 270DEG / 0DEG を execEnter へ渡す", async () => {
+    await receiveEnter("90DEG", "c1");
+    expect(execEnter).toHaveBeenCalledWith("90DEG", "c1");
+
+    await receiveEnter("270DEG", "c1");
+    expect(execEnter).toHaveBeenCalledWith("270DEG", "c1");
+
+    await receiveEnter("0DEG", "c1");
+    expect(execEnter).toHaveBeenCalledWith("0DEG", "c1");
+  });
+
+  it("小文字の 90deg は回転コマンドとして扱わない", async () => {
+    await receiveEnter("90deg", "c1");
+
+    expect(execEnter).not.toHaveBeenCalled();
+  });
+
   it("WEBRTC を execEnter へ渡す", async () => {
     await receiveEnter("WEBRTC", "c1");
 

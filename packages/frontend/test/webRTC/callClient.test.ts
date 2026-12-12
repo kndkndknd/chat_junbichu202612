@@ -86,11 +86,13 @@ const flushMicrotasks = async (): Promise<void> => {
 };
 
 const triggerStart = (data: any): void => {
-  // 個別テストで指定されない限り、従来どおり顔認識由来の自動応答として扱う。
-  mocks.handlers.get(WEBRTC_SERVER_TO_CLIENT.CALL_START)?.({
-    origin: "faceDetect",
-    ...data,
-  });
+  // 明示的に autoAnswer が指定されない限り、顔認識由来の自動応答として扱う。
+  // command / origin なしは server 側でも自動応答しない。
+  const payload = { origin: "faceDetect", autoAnswer: true, ...data };
+  if (payload.origin !== "faceDetect" && data.autoAnswer === undefined) {
+    payload.autoAnswer = false;
+  }
+  mocks.handlers.get(WEBRTC_SERVER_TO_CLIENT.CALL_START)?.(payload);
 };
 
 const triggerOffer = (data: any): void => {
@@ -461,6 +463,31 @@ describe("webRTC/callClient", () => {
       peerId: "peer-c",
       role: "answerer",
       origin: undefined,
+    });
+
+    expect(pcs.length).toBe(0);
+    expect(findButton("ACCEPT")).toBeDefined();
+  });
+
+  it("faceDetect でも autoAnswer が無ければ承諾 UI を出す（旧サーバ）", () => {
+    mocks.handlers.get(WEBRTC_SERVER_TO_CLIENT.CALL_START)?.({
+      callId: "call-c",
+      peerId: "peer-c",
+      role: "answerer",
+      origin: "faceDetect",
+    });
+
+    expect(pcs.length).toBe(0);
+    expect(findButton("ACCEPT")).toBeDefined();
+  });
+
+  it("faceDetect でも autoAnswer=false なら承諾 UI を出す", () => {
+    triggerStart({
+      callId: "call-c",
+      peerId: "peer-c",
+      role: "answerer",
+      origin: "faceDetect",
+      autoAnswer: false,
     });
 
     expect(pcs.length).toBe(0);

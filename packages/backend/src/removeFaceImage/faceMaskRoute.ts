@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { randomUUID, timingSafeEqual } from "crypto";
 import type { Request, Response } from "express";
 import { RemoveFaceImageError } from "./errors";
 import { removeFaceImageConfig, removeFaceImageService } from "./index";
@@ -11,14 +11,75 @@ import type {
 
 type FaceMaskDependencies = {
   maxBase64Bytes: number;
+  authToken: string | null;
   getSnapshot: (maxBase64Bytes: number) => Promise<ChatSnapshot>;
   maskImage: (input: RemoveFaceImageInput) => Promise<RemoveFaceImageResult>;
+  rateLimit: (key: string) => boolean;
+};
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+
+// IP/トークン単位の簡易レート制限。外部ライブラリを増やさず、
+// face-mask の Swift 起動を無制限に叩けないようにする。
+const createRateLimiter = (limitPerMinute: number): ((key: string) => boolean) => {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (key: string): boolean => {
+    const now = Date.now();
+    // 古いエントリを時々掃除して Map の肥大化を防ぐ。
+    if (buckets.size > 1024) {
+      for (const [bucketKey, bucket] of buckets) {
+        if (bucket.resetAt <= now) buckets.delete(bucketKey);
+      }
+    }
+    const bucket = buckets.get(key);
+    if (bucket === undefined || bucket.resetAt <= now) {
+      buckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      return true;
+    }
+    if (bucket.count >= limitPerMinute) return false;
+    bucket.count += 1;
+    return true;
+  };
 };
 
 const defaultDependencies: FaceMaskDependencies = {
   maxBase64Bytes: removeFaceImageConfig.maxBase64Bytes,
+  authToken: removeFaceImageConfig.authToken,
   getSnapshot: getLatestChatSnapshot,
   maskImage: (input) => removeFaceImageService.maskImage(input),
+  rateLimit: createRateLimiter(removeFaceImageConfig.rateLimitPerMinute),
+};
+
+const readBearerToken = (req: Request): string => {
+  const header = req.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return "";
+  return header.slice("Bearer ".length).trim();
+};
+
+const tokenMatches = (actual: string, expected: string): boolean => {
+  const actualBuffer = Buffer.from(actual, "utf8");
+  const expectedBuffer = Buffer.from(expected, "utf8");
+  if (actualBuffer.length !== expectedBuffer.length) return false;
+  return timingSafeEqual(actualBuffer, expectedBuffer);
+};
+
+const sendError = (
+  res: Response,
+  status: number,
+  requestId: string,
+  code: string,
+  message: string,
+  retryAfterSeconds?: number,
+): void => {
+  res.set("Cache-Control", "no-store");
+  if (retryAfterSeconds !== undefined) {
+    res.set("Retry-After", String(retryAfterSeconds));
+  }
+  res.status(status).json({
+    ok: false,
+    requestId,
+    error: { code, message },
+  });
 };
 
 export const createFaceMaskHandler = (
@@ -27,6 +88,39 @@ export const createFaceMaskHandler = (
   let requestId: string = randomUUID();
 
   try {
+    // トークン未設定のまま無認証で公開しない。有効化時は必須。
+    if (!dependencies.authToken) {
+      throw new RemoveFaceImageError(
+        "AUTH_NOT_CONFIGURED",
+        "REMOVE_FACE_TOKEN is not configured",
+      );
+    }
+
+    const token = readBearerToken(req);
+    if (token === "" || !tokenMatches(token, dependencies.authToken)) {
+      sendError(
+        res,
+        401,
+        requestId,
+        "UNAUTHORIZED",
+        "a valid bearer token is required",
+      );
+      return;
+    }
+
+    const clientKey = req.ip || req.socket?.remoteAddress || "unknown";
+    if (!dependencies.rateLimit(clientKey)) {
+      sendError(
+        res,
+        429,
+        requestId,
+        "RATE_LIMITED",
+        "too many face-mask requests",
+        Math.ceil(RATE_LIMIT_WINDOW_MS / 1000),
+      );
+      return;
+    }
+
     const body = req.body;
     if (
       body !== undefined &&
@@ -89,15 +183,13 @@ export const createFaceMaskHandler = (
       );
     }
     if (!res.headersSent) {
-      res.set("Cache-Control", "no-store");
-      res.status(known.httpStatus).json({
-        ok: false,
+      sendError(
+        res,
+        known.httpStatus,
         requestId,
-        error: {
-          code: known.code,
-          message: known.message,
-        },
-      });
+        known.code,
+        known.message,
+      );
     }
   }
 };

@@ -6,6 +6,7 @@ import {
   previousState,
   streamState,
 } from "../state";
+import { handleRecordClientDisconnect } from "../stream/recordEmit";
 
 const withoutId = (list: string[], id: string): string[] =>
   list.filter((item) => item !== id);
@@ -16,6 +17,7 @@ const withoutId = (list: string[], id: string): string[] =>
  * 永続化対象なので、filter 代入や delete で Redis 側も更新される。
  */
 export const removeClientState = (id: string): void => {
+  handleRecordClientDisconnect(id);
   delete clientState.client[id];
   delete bpmState[id];
   if (clientState.arduinoClient) {

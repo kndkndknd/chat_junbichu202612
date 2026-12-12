@@ -30,6 +30,7 @@ import {
   stopFaceDetection,
   blockFaceDetection,
   resetFaceDetectionTracking,
+  setFaceRotation,
 } from "./faceApi";
 import { recordAll, uploadRecording, playRecording } from "./mediaRecorder";
 import { bpmFromServer } from "./quantize/bpmFromServer";
@@ -228,14 +229,22 @@ export const socket = (): void => {
 
 
   socketState.socket.on("mediaRecReqFromServer", async () => {
-    await recordAll(streamState.stream as MediaStream, 5000).then((recordings) => {
-      console.log(recordings);
-      recordings.forEach(async (recording) => {
-        await uploadRecording(recording, socketState.socket).then((result) => {
-          console.log(result);
+    if (!streamState.stream) {
+      console.warn("[mediaRecReqFromServer] local stream is not ready");
+      return;
+    }
+    await recordAll(streamState.stream, 5000)
+      .then((recordings) => {
+        console.log(recordings);
+        recordings.forEach(async (recording) => {
+          await uploadRecording(recording, socketState.socket).then((result) => {
+            console.log(result);
+          });
         });
+      })
+      .catch((error) => {
+        console.warn("[mediaRecReqFromServer] recording failed:", error);
       });
-    });
   });
 
   socketState.socket.on(
@@ -330,7 +339,14 @@ export const socket = (): void => {
         }
         // 投影先自身が送出先の場合は次フレームを要求してストリームを継続する。
         if (data.request) {
-          streamReq(socketState.socket, "STREAM", data, data.source);
+          streamReq(
+            socketState.socket,
+            "STREAM",
+            data,
+            data.index !== undefined
+              ? { source: data.source, index: data.index }
+              : data.source,
+          );
         }
         return;
       }
@@ -342,7 +358,16 @@ export const socket = (): void => {
         if (data.floating === undefined || !data.floating) {
           loopChunk[data.source] = data;
           streamPlay("STREAM", data);
-          streamReq(socketState.socket, "STREAM", data, data.source);
+          // recordIndex 指定の PLAYBACK は、2チャンク目以降も index を
+          // 引き継がないと通常の index 再生へ落ちる。
+          streamReq(
+            socketState.socket,
+            "STREAM",
+            data,
+            data.index !== undefined
+              ? { source: data.source, index: data.index }
+              : data.source,
+          );
         } else {
           showImage(data.video, data.position);
         }
@@ -428,7 +453,14 @@ export const socket = (): void => {
 
   socketState.socket.on(
     "clientSettingsFromServer",
-    (data: { facedetection: boolean; hanged: boolean }) => {
+    (data: {
+      facedetection: boolean;
+      hanged: boolean;
+      faceRotation?: 0 | 90 | 270;
+    }) => {
+      // 顔認識の開始/停止より先に回転角を反映する。
+      // 停止中でも保持し、次に initFaceDetection した周期から使う。
+      setFaceRotation(data?.faceRotation);
       if (data?.facedetection) {
         initFaceDetection().catch((e) =>
           console.error("faceDetection init error:", e),

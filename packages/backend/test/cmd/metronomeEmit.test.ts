@@ -88,4 +88,43 @@ describe("metronomeEmit", () => {
     expect(mocks.cmdEmit).not.toHaveBeenCalled();
     expect(mocks.currentState.cmd.METRONOME).toEqual([]);
   });
+
+  test("対象指定OFFで配列に穴を残さず、次のONで undefined を参照しない", () => {
+    mocks.clientState.cmdClient = ["normal"];
+    mocks.currentState.cmd.METRONOME = ["normal"];
+
+    // 対象指定OFF
+    metronomeEmit(undefined, "normal");
+    expect(mocks.currentState.cmd.METRONOME).toEqual([]);
+
+    // 穴が残っていれば shift() が undefined になり、bpmState[undefined].bpm で落ちる。
+    expect(() => metronomeEmit()).not.toThrow();
+    const [targets, cmd] = mocks.cmdEmit.mock.calls.at(-1);
+    expect(targets).toEqual(["normal"]);
+    expect(cmd).toMatchObject({ flag: true, value: expect.any(Number) });
+  });
+
+  test("bpmState を持たない制御端末を明示 target にしても送らない", () => {
+    mocks.clientState.client = {
+      nosound: { stream: false, urlPathName: "/nosound" },
+    };
+
+    metronomeEmit(undefined, "nosound");
+
+    expect(mocks.cmdEmit).not.toHaveBeenCalled();
+    expect(mocks.bpmState.nosound).toBeUndefined();
+  });
+
+  test("永続化された null を含む配列を掃除してから再開する", () => {
+    mocks.clientState.cmdClient = ["normal"];
+    mocks.currentState.cmd.METRONOME = [null as unknown as string, "normal"];
+
+    metronomeEmit();
+
+    // null は掃除され、残っていた normal は停止対象として消費される。
+    expect(mocks.currentState.cmd.METRONOME).toEqual([]);
+    const [targets, cmd] = mocks.cmdEmit.mock.calls.at(-1);
+    expect(targets).toEqual(["normal"]);
+    expect(cmd).toMatchObject({ flag: false, value: expect.any(Number) });
+  });
 });

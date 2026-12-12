@@ -8,11 +8,16 @@
     "yarn": "use pnpm"
   },
   "scripts": {
+    "start": "pnpm -F \"frontend\" build && pnpm -F \"backend\" build && pm2 startOrReload ecosystem.config.cjs",
+    "stop": "pm2 stop chat",
+    "restart": "pm2 restart chat --update-env",
+    "logs": "pm2 logs chat",
     "backend": "pnpm -F \"backend\"",
     "frontend": "pnpm -F \"frontend\""
   },
   "devDependencies": {
     "@types/node": "20.8.0",
+    "pm2": "^7.1.4",
     "tsx": "^4.23.15",
     "typescript": "5.2.2",
     "vitest": "4.1.12"

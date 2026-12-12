@@ -5,7 +5,7 @@
 //
 // 通話は faceDetectScenario の happy と WEBRTC コマンドから開始する。
 // 相手はランダム選択のほか、startWebRtcCall の targetId で指定できる。
-// 顔認識由来の通話は 20 秒ガード終了時に endWebRtcCallIfOrigin("faceDetect", "guard")
+// 顔認識由来の通話は検出停止から5秒後の endWebRtcCallIfOrigin("faceDetect", "guard")
 // で終了する。相手端末が切断した場合も終了する。
 
 import { randomUUID } from "crypto";
@@ -30,6 +30,11 @@ export type WebRtcCall = webRtcCallType;
 // answer が返らないまま通話を保持しない。顔認識由来は検出停止後に終了し、
 // コマンド由来は明示終了まで残るため、シグナリング段階のタイムアウトを設ける。
 export const WEBRTC_ANSWER_TIMEOUT_MS = 15_000;
+
+// faceDetect 由来の通話も answerer の承諾を必須にする。
+// 自動応答を維持したい会場だけが明示的に有効化する。
+export const WEBRTC_FACE_DETECT_AUTO_ANSWER =
+  process.env.WEBRTC_FACE_DETECT_AUTO_ANSWER === "true";
 
 let activeCall: WebRtcCall | null = null;
 let answerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,25 +63,40 @@ const scheduleAnswerTimeout = (call: WebRtcCall): void => {
 };
 
 // WebRTC 通話の相手になれる端末か。snowLeopard / noStream は除外する。
-const isEligiblePeer = (id: string, excludeId: string): boolean => {
+// requireConsent のときは、承諾 UI に対応していると申告した端末だけを選ぶ。
+// 旧クライアントは origin を無視して自動応答するため、承諾なしの通話先にしない。
+const isEligiblePeer = (
+  id: string,
+  excludeId: string,
+  requireConsent: boolean,
+): boolean => {
   if (id === excludeId) return false;
   const client = clientState.client[id];
   if (!client) return false;
   if (client.snowLeopard) return false;
+  // 投影専用端末はカメラ・マイクを持たない前提で候補から外す。
+  if (client.projection) return false;
   if (client.stream === false) return false;
+  if (requireConsent && client.supportsCallConsent !== true) return false;
   return true;
 };
 
 // 指定された targetId があればそれを優先する。targetId が自分自身の場合は
 // 「自分の数字が指定された」とみなしてランダム選択にフォールバックする。
 // 指定された targetId が通話不可の場合は、ランダムで別の相手を選ばず null を返す。
-const pickPeer = (excludeId: string, targetId?: string): string | undefined => {
+const pickPeer = (
+  excludeId: string,
+  targetId: string | undefined,
+  requireConsent: boolean,
+): string | undefined => {
   if (targetId !== undefined && targetId !== excludeId) {
-    return isEligiblePeer(targetId, excludeId) ? targetId : undefined;
+    return isEligiblePeer(targetId, excludeId, requireConsent)
+      ? targetId
+      : undefined;
   }
 
   const candidates = Object.keys(clientState.client).filter((id) =>
-    isEligiblePeer(id, excludeId),
+    isEligiblePeer(id, excludeId, requireConsent),
   );
   if (candidates.length === 0) return undefined;
   return candidates[Math.floor(Math.random() * candidates.length)];
@@ -92,19 +112,29 @@ export const startWebRtcCall = (
     return null;
   }
 
+  // faceDetect 由来は既定で承諾必須。サーバ設定で自動応答を有効化した場合だけ
+  // autoAnswer=true を送る。command は常に承諾 UI を出す。
+  const autoAnswer =
+    origin === "faceDetect" && WEBRTC_FACE_DETECT_AUTO_ANSWER;
+  // 自動応答を許可した faceDetect 以外は、承諾 UI 対応端末だけを相手にする。
+  // command も旧クライアントの自動応答を避ける。
+  const requireConsent = origin === "command" || !autoAnswer;
+
   // 新しい相手が確定してから既存通話を閉じる。候補がいない場合に
   // 現在の通話を失わないようにする。
-  const peerId = pickPeer(initiatorId, targetId);
+  const peerId = pickPeer(initiatorId, targetId, requireConsent);
   if (!peerId) {
     console.log(
       targetId && targetId !== initiatorId
         ? `[webRtcCall] skip: target is not available (${targetId})`
-        : "[webRtcCall] skip: no peer available",
+        : requireConsent
+          ? "[webRtcCall] skip: no consent-capable peer available"
+          : "[webRtcCall] skip: no peer available",
     );
     return null;
   }
 
-  // 通常は 20 秒ガードで 1 通話ずつだが、残っている場合は先に閉じる。
+  // 通話は同時に1件だけ保持する。残っている場合は先に閉じる。
   if (activeCall) endWebRtcCall("replaced");
 
   const call: WebRtcCall = {
@@ -120,12 +150,14 @@ export const startWebRtcCall = (
     peerId: call.answererId,
     role: "offerer",
     origin: call.origin,
+    autoAnswer,
   });
   webRtcCallStartEmit(call.answererId, {
     callId: call.callId,
     peerId: call.offererId,
     role: "answerer",
     origin: call.origin,
+    autoAnswer,
   });
   scheduleAnswerTimeout(call);
   console.log(

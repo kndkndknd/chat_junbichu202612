@@ -21,7 +21,9 @@ import { recordReqEmit } from "../../src/socket/ioEmit";
 import {
   cancelRecordWindow,
   getRecordIndex,
+  handleRecordClientDisconnect,
   RECORD_CHUNK_COUNT,
+  RECORD_FALLBACK_MS,
   recordAsOtherEmit,
   recordChunkReceived,
   recordEmit,
@@ -31,6 +33,7 @@ import { currentState } from "../../src/state";
 describe("recordEmit", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useRealTimers();
     cancelRecordWindow();
   });
 
@@ -123,5 +126,52 @@ describe("recordEmit", () => {
 
     expect(currentState.RECORD).toBe(false);
     expect(recordReqEmit).not.toHaveBeenCalled();
+  });
+
+  test("チャンクが途絶えたらフォールバックで RECORD を戻す", () => {
+    vi.useFakeTimers();
+    recordEmit("client");
+
+    expect(currentState.RECORD).toBe(true);
+    vi.advanceTimersByTime(RECORD_FALLBACK_MS);
+    expect(currentState.RECORD).toBe(false);
+    vi.useRealTimers();
+  });
+
+  test("target 指定時は対象端末のチャンクだけを数える", () => {
+    const index = getRecordIndex();
+    recordEmit("client-a");
+
+    for (let i = 0; i < RECORD_CHUNK_COUNT; i++) {
+      recordChunkReceived("client-b", "PLAYBACK", index);
+    }
+    expect(currentState.RECORD).toBe(true);
+
+    for (let i = 0; i < RECORD_CHUNK_COUNT; i++) {
+      recordChunkReceived("client-a", "PLAYBACK", index);
+    }
+    expect(currentState.RECORD).toBe(false);
+  });
+
+  test("target 指定端末の切断で録画ウィンドウを閉じる", () => {
+    recordEmit("client-a");
+    expect(currentState.RECORD).toBe(true);
+
+    handleRecordClientDisconnect("client-a");
+
+    expect(currentState.RECORD).toBe(false);
+  });
+
+  test("recordAsOtherEmit の PLAYBACK は recordIndex を採番する", () => {
+    recordAsOtherEmit("PLAYBACK", "client");
+
+    expect(recordReqEmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "PLAYBACK",
+        index: expect.any(Number),
+        chunkCount: RECORD_CHUNK_COUNT,
+      }),
+      "client",
+    );
   });
 });

@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   timelapseEmit: vi.fn(),
   blackModeEmit: vi.fn(),
   masterMuteEmit: vi.fn(),
+  execStop: vi.fn(),
+  endWebRtcCall: vi.fn(),
 }));
 
 vi.mock("../../src/clientSetting/clientSettingsEmit", () => ({
@@ -22,6 +24,10 @@ vi.mock("../../src/socket/ioEmit", () => ({
   timelapseEmit: mocks.timelapseEmit,
   blackModeEmit: mocks.blackModeEmit,
   masterMuteEmit: mocks.masterMuteEmit,
+}));
+vi.mock("../../src/cmd/execStop", () => ({ execStop: mocks.execStop }));
+vi.mock("../../src/webRTC/callSession", () => ({
+  endWebRtcCall: mocks.endWebRtcCall,
 }));
 
 import {
@@ -71,6 +77,8 @@ describe("nightMode", () => {
     expect(mocks.broadcastClientSettings).toHaveBeenCalledTimes(1);
     expect(mocks.stopScenarioItsuki).toHaveBeenCalledTimes(1);
     expect(mocks.stopAllScenarioTimers).toHaveBeenCalledTimes(1);
+    expect(mocks.execStop).toHaveBeenCalledWith("", "ALL");
+    expect(mocks.endWebRtcCall).toHaveBeenCalledWith("nightMode");
     expect(mocks.timelapseEmit).toHaveBeenCalledWith("FALSE");
     expect(mocks.blackModeEmit).toHaveBeenCalledWith(true);
     expect(mocks.masterMuteEmit).toHaveBeenCalledWith(true);

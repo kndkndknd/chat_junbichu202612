@@ -7,6 +7,7 @@ vi.mock("../../src/state", () => ({
     streamClient: [] as string[],
     arduinoClient: {} as Record<string, boolean>,
     faceDetectCommand: {} as Record<string, boolean>,
+    faceRotationCommand: {} as Record<string, 0 | 90 | 270>,
   },
   streamState: { timelapse: false } as any,
   arduinoState: { host: "" } as any,
@@ -36,6 +37,7 @@ import {
   updateClientSize,
 } from "../../src/clientSetting/connectFromClient";
 import { faceDetectKey } from "../../src/clientSetting/faceDetectPersistence";
+import { faceRotationKey } from "../../src/clientSetting/faceRotationPersistence";
 import {
   clientState,
   streamState,
@@ -53,6 +55,8 @@ const resetState = () => {
     delete (clientState.arduinoClient as any)[k];
   for (const k of Object.keys(clientState.faceDetectCommand))
     delete clientState.faceDetectCommand[k];
+  for (const k of Object.keys(clientState.faceRotationCommand ?? {}))
+    delete clientState.faceRotationCommand![k];
   (streamState as any).timelapse = false;
   (arduinoState as any).host = "";
 };
@@ -180,6 +184,58 @@ describe("connectFromClient", () => {
     expect((clientState.client as any).idA2.facedetection).toBe(false);
   });
 
+  test("保存された検出用フレーム回転角を /1 の再接続時に復元する", () => {
+    clientState.faceRotationCommand![faceRotationKey("10.0.0.1", "/1")] = 270;
+
+    connectFromClient(
+      { urlPathName: "/1", isMobile: false, width: 100, height: 200 },
+      "idRotate",
+      "10.0.0.1",
+    );
+
+    expect((clientState.client as any).idRotate.faceRotation).toBe(270);
+  });
+
+  test("deviceId 付きの回転角を /1 の再接続時に復元する", () => {
+    clientState.faceRotationCommand![
+      faceRotationKey("10.0.0.1", "/1", "device-a")
+    ] = 90;
+
+    connectFromClient(
+      {
+        urlPathName: "/1",
+        deviceId: "device-a",
+        isMobile: false,
+        width: 100,
+        height: 200,
+      },
+      "idRotateDevice",
+      "10.0.0.1",
+    );
+
+    expect((clientState.client as any).idRotateDevice.faceRotation).toBe(90);
+  });
+
+  test("保存された検出用フレーム回転角を /face の再接続時に復元する", () => {
+    clientState.faceRotationCommand![
+      faceRotationKey("10.0.0.9", "/face")
+    ] = 90;
+
+    connectFromClient(
+      {
+        clientMode: "client",
+        urlPathName: "/face",
+        isMobile: false,
+        width: 100,
+        height: 100,
+      },
+      "idRotateFace",
+      "10.0.0.9",
+    );
+
+    expect((clientState.client as any).idRotateFace.faceRotation).toBe(90);
+  });
+
   test("保存がなければ /face は facedetection=true", () => {
     connectFromClient(
       {
@@ -263,6 +319,26 @@ describe("connectFromClient", () => {
     expect((clientState.client as any).idN.facedetection).toBe(true);
   });
 
+  test("clientMode='noStream' でも保存された回転角を復元する", () => {
+    clientState.faceRotationCommand![
+      faceRotationKey("ip", "/foo")
+    ] = 270;
+
+    connectFromClient(
+      {
+        clientMode: "noStream",
+        urlPathName: "/foo",
+        isMobile: false,
+        width: 0,
+        height: 0,
+      },
+      "idNRotate",
+      "ip",
+    );
+
+    expect((clientState.client as any).idNRotate.faceRotation).toBe(270);
+  });
+
   test("clientMode='arduinoClient' は arduinoClient フラグ立て true 返す", () => {
     const r = connectFromClient(
       { clientMode: "arduinoClient", urlPathName: "/x" },
@@ -316,6 +392,22 @@ describe("connectFromClient", () => {
 
     expect(clientState.cmdClient).toEqual(["idRepeatClient"]);
     expect(clientState.streamClient).toEqual(["idRepeatClient"]);
+  });
+
+  test("supportsCallConsent を client に保存する", () => {
+    connectFromClient(
+      {
+        urlPathName: "/1",
+        isMobile: false,
+        width: 100,
+        height: 200,
+        supportsCallConsent: true,
+      },
+      "idConsent",
+      "10.0.0.1",
+    );
+
+    expect((clientState.client as any).idConsent.supportsCallConsent).toBe(true);
   });
 
   test("deviceId を client に保存する", () => {

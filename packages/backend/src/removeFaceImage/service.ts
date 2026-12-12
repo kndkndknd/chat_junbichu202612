@@ -48,13 +48,19 @@ const mapSwiftErrorCode = (
 
 export class RemoveFaceImageService {
   private readonly config: RemoveFaceImageConfig;
+  // テストから固定できるよう platform を注入可能にする。
+  private readonly platform: NodeJS.Platform;
   private readyPromise: Promise<void> | null = null;
   private probedVersion: string | undefined;
   private active = 0;
   private readonly waiters: Array<() => void> = [];
 
-  constructor(config: RemoveFaceImageConfig) {
+  constructor(
+    config: RemoveFaceImageConfig,
+    platform: NodeJS.Platform = process.platform,
+  ) {
     this.config = config;
+    this.platform = platform;
   }
 
   getConfig(): RemoveFaceImageConfig {
@@ -62,7 +68,7 @@ export class RemoveFaceImageService {
   }
 
   status(): RemoveFaceImageStatus {
-    if (process.platform !== "darwin") {
+    if (this.platform !== "darwin") {
       return { available: false, reason: "macOS is required" };
     }
     if (!this.config.enabled) {
@@ -87,7 +93,7 @@ export class RemoveFaceImageService {
   }
 
   async ensureReady(): Promise<void> {
-    if (process.platform !== "darwin") {
+    if (this.platform !== "darwin") {
       throw new RemoveFaceImageError(
         "UNSUPPORTED_PLATFORM",
         "remove-faces image mode requires macOS",

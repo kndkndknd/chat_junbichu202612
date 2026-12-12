@@ -52,7 +52,7 @@ Frontend `snow`/`snowleopard` scripts call webpack with no config/dependency. Us
   (default 8888). Other env: `REDIS_URL` (default `redis://localhost:6379`),
   `MONGO_URL`, `MONGO_DB`. `SCENARIO` is read but currently unused. HTTP control
   endpoints: `POST /api/scenario`, `/api/nightmode`, `/api/clear-buffer`,
-  `/api/parameter/reset`.
+  `/api/parameter/reset`, `/api/face-mask`（`REMOVE_FACE_TOKEN` の Bearer 認証）。
 - TLS keys are read from `<repo>/../keys/chat/` (`private.key` + `selfsigned.crt`,
   passphrase `chat`). Missing certs crash startup; they are outside the repo.
 - Redis (ioredis) holds live state/buffers (`state:*`). Mongo helpers exist under

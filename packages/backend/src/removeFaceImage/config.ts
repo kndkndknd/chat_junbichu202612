@@ -8,6 +8,8 @@ export type RemoveFaceImageConfig = {
   concurrency: number;
   maxQueue: number;
   protocolVersion: number;
+  authToken: string | null;
+  rateLimitPerMinute: number;
 };
 
 const parsePositiveInteger = (value: string | undefined, fallback: number): number => {
@@ -41,4 +43,10 @@ export const loadRemoveFaceImageConfig = (
   concurrency: parsePositiveInteger(env.REMOVE_FACE_CONCURRENCY, 1),
   maxQueue: parsePositiveInteger(env.REMOVE_FACE_MAX_QUEUE, 4),
   protocolVersion: parsePositiveInteger(env.REMOVE_FACE_PROTOCOL_VERSION, 1),
+  // 認証トークンが未設定のまま無認証で公開しない。有効化時は必須。
+  authToken: env.REMOVE_FACE_TOKEN?.trim() || null,
+  rateLimitPerMinute: parsePositiveInteger(
+    env.REMOVE_FACE_RATE_LIMIT_PER_MINUTE,
+    10,
+  ),
 });

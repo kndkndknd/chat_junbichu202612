@@ -1,8 +1,8 @@
 // happy 表情時の 1 対 1 WebRTC 通話（クライアント側）。
 //
 // サーバは offer / answer / ICE を転送するだけで、メディアは端末間の P2P。
-// TURN / STUN は使わない（同一 LAN 前提）。通話はサーバの 20 秒ガード終了時に
-// webRtcCallEndFromServer で終了する。
+// TURN / STUN は使わない（同一 LAN 前提）。通話はサーバの検出停止・STOP・
+// timeout などで webRtcCallEndFromServer を受けて終了する。
 //
 // 映像は #callVideo をキャンバス群の最背面に敷く。音声は webRtcGain を
 // 経由し、GAIN WEBRTC / MUTE / ナイトモードに追従する。WebAudio を
@@ -78,6 +78,14 @@ const applyVideoMute = (): void => {
   if (!video) return;
   video.muted =
     isCallAudioRouted() || flagState.mute || flagState.nightMode;
+};
+
+// ナイトモード中はカメラ・マイクの送信トラックを無効化する。
+// サーバ側でも通話は終了するが、終了通知が届く前の送信を止める。
+const setLocalTracksEnabled = (enabled: boolean): void => {
+  streamState.stream?.getTracks().forEach((track) => {
+    track.enabled = enabled;
+  });
 };
 
 const emit = (event: webRtcClientToServerEventType, data: unknown): void => {
@@ -338,6 +346,8 @@ const beginCall = async (
     pc = connection;
 
     localStream.getTracks().forEach((track) => {
+      // ナイトモード中に開始された通話でも送信しない。
+      track.enabled = !flagState.nightMode;
       connection.addTrack(track, localStream);
     });
 
@@ -500,7 +510,8 @@ const startCall = (data: CallStart): void => {
     data.origin === "faceDetect" ? "faceDetect" : "command";
   const start: CallStart = { ...data, origin };
 
-  if (start.role === "answerer" && origin === "command") {
+  // 旧サーバで autoAnswer が無い場合は承諾 UI を出す（安全側）。
+  if (start.role === "answerer" && data.autoAnswer !== true) {
     // 前の通話を閉じたうえで、承諾待ちにする。この時点では PC も
     // ローカルトラックも作成しない。
     teardown();
@@ -564,7 +575,8 @@ export const initWebRtcCall = (): void => {
     applyVideoMute();
   });
 
-  onNightModeChange(() => {
+  onNightModeChange((active) => {
     applyVideoMute();
+    setLocalTracksEnabled(!active);
   });
 };

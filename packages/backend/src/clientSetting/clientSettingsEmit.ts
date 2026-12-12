@@ -7,6 +7,7 @@ export const buildPayload = (id: string) => {
   return {
     facedetection: c.facedetection,
     hanged: c.hanged,
+    faceRotation: c.faceRotation ?? 0,
   };
 };
 

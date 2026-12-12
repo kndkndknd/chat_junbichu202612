@@ -47,4 +47,18 @@ describe("metronome のグローバル音量", () => {
     vi.advanceTimersByTime(200);
     expect(mocks.click).toHaveBeenCalledTimes(2);
   });
+
+  it("停止要求が先に来ても 0ms interval を開始しない", () => {
+    metronome(false, undefined as unknown as number, 0.9);
+
+    expect(metronomeState.intervalId).toBeNull();
+    vi.advanceTimersByTime(100);
+    expect(mocks.click).not.toHaveBeenCalled();
+  });
+
+  it("不正な latency では開始しない", () => {
+    metronome(true, Number.NaN, 0.9);
+
+    expect(metronomeState.intervalId).toBeNull();
+  });
 });

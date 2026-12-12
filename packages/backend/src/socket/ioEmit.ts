@@ -47,7 +47,14 @@ export const chatReqEmit = (target?: string) => {
   }
 }
 
-export const clientSettingEmit = (payload: { facedetection: boolean; hanged: boolean }, target?: string) => {
+export const clientSettingEmit = (
+  payload: {
+    facedetection: boolean;
+    hanged: boolean;
+    faceRotation?: 0 | 90 | 270;
+  },
+  target?: string,
+) => {
   if (target === undefined) {
     ioState?.io.emit("clientSettingsFromServer", payload);
   } else {

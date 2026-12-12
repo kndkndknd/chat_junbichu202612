@@ -12,6 +12,11 @@ export function playRecording(data: {
   mimeType: string;
   blob: ArrayBuffer;
 }): void {
+  // /nosound の制御端末など Web Audio 未初期化の端末では再生しない。
+  if (!contextState.audioContext || !gainState.chatGain) {
+    console.warn("[playRecording] AudioContext is not initialized");
+    return;
+  }
   const canvas = document.getElementById(
     "videoBufferCnvs",
   ) as HTMLCanvasElement | null;

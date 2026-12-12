@@ -45,4 +45,18 @@ describe("clientSettingEmit", () => {
       },
     ]);
   });
+
+  it("検出用フレームの回転角も送る", () => {
+    clientSettingEmit(
+      { facedetection: true, hanged: false, faceRotation: 90 },
+      "client-a",
+    );
+    expect(emits).toEqual([
+      {
+        id: "client-a",
+        event: "clientSettingsFromServer",
+        data: { facedetection: true, hanged: false, faceRotation: 90 },
+      },
+    ]);
+  });
 });

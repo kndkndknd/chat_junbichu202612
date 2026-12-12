@@ -21,6 +21,7 @@ import { mergeStreamTarget } from "../stream/mergeStreamTarget";
 
 import { execStreamPreparation } from "../cmd/execStreamPreparation";
 import { execEnter } from "./execEnter";
+import { FACE_ROTATION_COMMAND } from "./faceRotation";
 
 import { wholeEmit } from "../stream/wholeEmit";
 
@@ -70,6 +71,7 @@ export const receiveEnter = async (
     strings === "QUANTIZE" ||
     strings === "SELF" ||
     strings === "FACEDETECT" ||
+    FACE_ROTATION_COMMAND.test(strings) ||
     strings === "WEBRTC" ||
     strings === "TORCH" ||
     strings === "BLINK" ||

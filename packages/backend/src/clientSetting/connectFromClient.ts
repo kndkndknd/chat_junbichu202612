@@ -10,6 +10,7 @@ import {
 import { streamList } from "../data";
 import { floatingPosition } from "./floatingPosition";
 import { getPersistedFacedetection } from "./faceDetectPersistence";
+import { getPersistedFaceRotation } from "./faceRotationPersistence";
 
 const currentIndices = (excludeId?: string): number[] =>
   Object.keys(clientState.client)
@@ -59,6 +60,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
     clientState.client[id] = {
       ipAddress,
       deviceId: data.deviceId ?? existing?.deviceId,
+      supportsCallConsent: false,
       stream: false,
       urlPathName: data.urlPathName,
       projection: false,
@@ -68,6 +70,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
       snowLeopard: false,
       index: existing?.index ?? smallestUnusedIndex(id),
       facedetection: false,
+      faceRotation: 0,
       hanged: false,
     };
     return true;
@@ -109,11 +112,18 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
       true,
       deviceId,
     );
+    const faceRotation = getPersistedFaceRotation(
+      ipAddress,
+      data.urlPathName,
+      0,
+      deviceId,
+    );
     const hanged = data.urlPathName === "/3";
 
     clientState.client[id] = {
       ipAddress,
       deviceId,
+      supportsCallConsent: data.supportsCallConsent === true,
       stream: true,
       urlPathName: data.urlPathName,
       projection: false,
@@ -128,6 +138,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
       snowLeopard: false,
       index: assignedIndex,
       facedetection: facedetection,
+      faceRotation,
       hanged: hanged,
     };
 
@@ -197,10 +208,17 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         true,
         data.deviceId,
       );
+      const faceRotation = getPersistedFaceRotation(
+        ipAddress,
+        data.urlPathName,
+        0,
+        data.deviceId,
+      );
       if (data.urlPathName.includes("project")) {
         clientState.client[sockId] = {
           ipAddress,
           deviceId: data.deviceId,
+          supportsCallConsent: data.supportsCallConsent === true,
           stream: true,
           urlPathName: data.urlPathName,
           projection: true,
@@ -215,6 +233,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
           snowLeopard,
           index,
           facedetection,
+          faceRotation,
           hanged: data.urlPathName.includes("hanged") ? true : false,
         };
       } else {
@@ -229,6 +248,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         clientState.client[sockId] = {
           ipAddress,
           deviceId: data.deviceId,
+          supportsCallConsent: data.supportsCallConsent === true,
           stream: true,
           urlPathName: data.urlPathName,
           projection: false,
@@ -238,6 +258,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
           snowLeopard,
           index,
           facedetection,
+          faceRotation,
           hanged: data.urlPathName.includes("hanged") ? true : false,
         };
       }
@@ -306,11 +327,15 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
     const existing = clientState.client[sockId];
     const position = existing?.position ?? floatingPosition(sockId);
     const deviceId = data.deviceId ?? existing?.deviceId;
+    const faceRotation =
+      existing?.faceRotation ??
+      getPersistedFaceRotation(ipAddress, data.urlPathName, 0, deviceId);
 
     clientState.client[sockId] = {
       ...existing,
       ipAddress,
       deviceId,
+      supportsCallConsent: data.supportsCallConsent === true,
       stream: false,
       urlPathName: data.urlPathName,
       projection: false,
@@ -325,6 +350,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         true,
         deviceId,
       ),
+      faceRotation,
       hanged: false,
     };
     return true;

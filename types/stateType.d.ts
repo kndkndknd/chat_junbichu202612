@@ -107,6 +107,9 @@ export type clientStateType = {
       urlPathName: string;
       // FACEDETECT の保存キーに使う端末識別子。未対応クライアントでは未設定。
       deviceId?: string;
+      // 通話の answerer 承諾 UI に対応している端末。未対応クライアントは
+      // faceDetect 由来の通話先に選ばない（承諾 bypass を防ぐ）。
+      supportsCallConsent?: boolean;
       projection: boolean;
       stream: boolean;
       mobile: boolean;
@@ -137,6 +140,9 @@ export type clientStateType = {
   // FACEDETECT コマンドで切り替えた状態。キーは端末ID + URL パス
   // （端末ID未対応のクライアントは従来どおり IP + URL パス）。
   faceDetectCommand: Record<string, boolean>;
+  // 90DEG / 270DEG コマンドで切り替えた検出用フレーム回転角。
+  // キーは FACEDETECT と同じ端末ID + URL パス。
+  faceRotationCommand?: Record<string, 0 | 90 | 270>;
 };
 
 export type currentStateType = {

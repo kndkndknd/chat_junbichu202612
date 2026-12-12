@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type TestClient = {
   snowLeopard: boolean;
   stream: boolean;
+  projection?: boolean;
+  supportsCallConsent?: boolean;
 };
 
 const mocks = vi.hoisted(() => ({
@@ -39,6 +41,7 @@ import {
 const client = (overrides: Partial<TestClient> = {}): TestClient => ({
   snowLeopard: false,
   stream: true,
+  supportsCallConsent: true,
   ...overrides,
 });
 
@@ -90,13 +93,26 @@ describe("webRTC/callSession", () => {
       peerId: "b",
       role: "offerer",
       origin: "faceDetect",
+      autoAnswer: false,
     });
     expect(mocks.webRtcCallStartEmit).toHaveBeenCalledWith("b", {
       callId: call!.callId,
       peerId: "a",
       role: "answerer",
       origin: "faceDetect",
+      autoAnswer: false,
     });
+  });
+
+  it("承諾 UI 非対応の旧クライアントは answerer に選ばない", () => {
+    mocks.clientState.client = {
+      a: client(),
+      old: client({ supportsCallConsent: false }),
+    };
+
+    expect(startWebRtcCall("a", "command")).toBeNull();
+    expect(startWebRtcCall("a", "faceDetect")).toBeNull();
+    expect(getActiveWebRtcCall()).toBeNull();
   });
 
   it("ランダム選択は除外後の候補から行う", () => {

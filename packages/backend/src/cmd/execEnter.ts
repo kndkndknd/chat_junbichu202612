@@ -12,6 +12,11 @@ import { stringEmit, emojiEmit, torchCmdEmit, voiceEmit } from "../socket/ioEmit
 import { setMute } from "./mute";
 import { emitClientSettings } from "../clientSetting/clientSettingsEmit";
 import { persistFacedetection } from "../clientSetting/faceDetectPersistence";
+import { persistFaceRotation } from "../clientSetting/faceRotationPersistence";
+import {
+  parseFaceRotationCommand,
+  resolveNextFaceRotation,
+} from "./faceRotation";
 import {
   enableNightMode,
   disableNightMode,
@@ -79,12 +84,16 @@ export const execWebRtcCommand = (
     // 自分の数字が指定された場合は targetId を渡さず、ランダム選択にする。
     if (foundId !== id) {
       const target = clientState.client[foundId];
-      if (target.snowLeopard) {
+      if (target.snowLeopard || target.projection) {
         stringEmit("WEBRTC: target is not available", true, id);
         return;
       }
       if (target.stream === false) {
         stringEmit("WEBRTC: target has no stream", true, id);
+        return;
+      }
+      if (target.supportsCallConsent !== true) {
+        stringEmit("WEBRTC: target does not support consent", true, id);
         return;
       }
       targetId = foundId;
@@ -112,6 +121,7 @@ export const execEnter = async (
   strings: string,
   id: string
 ): Promise<void> => {
+  const requestedFaceRotation = parseFaceRotationCommand(strings);
   if (Object.keys(cmdList).includes(strings)) {
     console.log("in cmd");
     voiceEmit(cmdList[strings], id);
@@ -209,6 +219,20 @@ export const execEnter = async (
     persistFacedetection(client);
     emitClientSettings(id);
     stringEmit("FACEDETECT " + client.facedetection, true, id);
+  } else if (requestedFaceRotation !== undefined) {
+    const client = clientState.client[id];
+    if (!client) {
+      stringEmit("ROTATEDETECT: client is not registered", true, id);
+      return;
+    }
+    const next = resolveNextFaceRotation(
+      client.faceRotation,
+      requestedFaceRotation,
+    );
+    client.faceRotation = next;
+    persistFaceRotation(client);
+    emitClientSettings(id);
+    stringEmit("ROTATEDETECT " + next, true, id);
   } else if (strings === "WEBRTC") {
     execWebRtcCommand(id);
   } else if (strings === "SINEWAVE") {

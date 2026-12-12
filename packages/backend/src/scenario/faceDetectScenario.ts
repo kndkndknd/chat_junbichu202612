@@ -27,6 +27,9 @@ const START_CHAT_DELAY_MS = 3000;
 // 顔認識シナリオが randomrate を操作するストリーム。
 const RANDOM_RATE_STREAMS = ["CHAT", "PLAYBACK"] as const;
 
+// 負の表情で CHAT / PLAYBACK のグリッチを揃えて有効化する対象。
+const GLITCH_STREAMS = ["CHAT", "PLAYBACK"] as const;
+
 export type FaceDetectResult = {
   detected: boolean;
   expression?: FaceExpression;
@@ -43,9 +46,12 @@ let stopPending = false;
 let stopTimer: ReturnType<typeof setTimeout> | null = null;
 let silenceTimer: ReturnType<typeof setTimeout> | null = null;
 let consecutiveMisses = 0;
-// このシナリオが GLITCH.CHAT / randomrate を有効化した場合だけ、
+// このシナリオが GLITCH.CHAT / GLITCH.PLAYBACK を有効化した場合だけ、
 // 停止時に戻す。事前に有効化されていた場合は上書きしない。
-let releaseGlitchChat = false;
+const releaseGlitch = {
+  CHAT: false,
+  PLAYBACK: false,
+};
 const releaseRandomRate = {
   CHAT: false,
   PLAYBACK: false,
@@ -99,8 +105,9 @@ const stopScenario = (): void => {
   } finally {
     // 顔認識から開始した通話だけを終了する（WEBRTC コマンド由来は維持）。
     endWebRtcCallIfOrigin("faceDetect", "guard");
-    if (releaseGlitchChat) {
-      glitchState.glitch.CHAT = false;
+    for (const stream of GLITCH_STREAMS) {
+      if (!releaseGlitch[stream]) continue;
+      glitchState.glitch[stream] = false;
     }
     for (const stream of RANDOM_RATE_STREAMS) {
       if (!releaseRandomRate[stream]) continue;
@@ -111,7 +118,9 @@ const stopScenario = (): void => {
     stopPending = false;
     consecutiveMisses = 0;
     activeClientId = undefined;
-    releaseGlitchChat = false;
+    for (const stream of GLITCH_STREAMS) {
+      releaseGlitch[stream] = false;
+    }
     for (const stream of RANDOM_RATE_STREAMS) {
       releaseRandomRate[stream] = false;
     }
@@ -153,6 +162,23 @@ const handleMiss = (clientId: string | undefined): void => {
   }
 };
 
+// CHAT / PLAYBACK のグリッチは常に揃える。無効なストリームだけ有効化し、
+// このシナリオが有効化したストリームだけ停止時に戻す。
+const enableGlitch = (): void => {
+  for (const stream of GLITCH_STREAMS) {
+    if (glitchState.glitch[stream]) continue;
+    glitchState.glitch[stream] = true;
+    releaseGlitch[stream] = true;
+  }
+};
+
+// 既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除する（停止時の解除対象にはしない）。
+const disableGlitch = (): void => {
+  for (const stream of GLITCH_STREAMS) {
+    glitchState.glitch[stream] = false;
+  }
+};
+
 // CHAT / PLAYBACK の randomrate は事前に無効な場合だけ有効化し、
 // ストリームごとに所有権マーカーを立てる。既に有効な場合は解除しない。
 const enableRandomRate = (): void => {
@@ -169,11 +195,11 @@ const enableRandomRate = (): void => {
 // 2. expression の分岐
 //    - neutral / surprised は CHAT と PLAYBACK を開始
 //      （surprised は CHAT / PLAYBACK の randomrate も有効化）
-//    - sad / angry / fearful / disgusted は GLITCH.CHAT を有効化して
-//      neutral と同じ CHAT + PLAYBACK を開始
-//      （GLITCH.CHAT はこのシナリオが有効化した場合だけ解除）
+//    - sad / angry / fearful / disgusted は GLITCH.CHAT / GLITCH.PLAYBACK を
+//      有効化して neutral と同じ CHAT + PLAYBACK を開始
+//      （グリッチはこのシナリオが有効化したストリームだけ解除）
 //    - happy は WebRTC 通話と CHAT を同時に開始
-//    - neutral / surprised / happy は既存の GLITCH.CHAT を解除
+//    - neutral / surprised / happy は既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除
 // keepChatTarget は停止待ち中の交代時に true にする。
 const runScenarioSetup = async (
   expression: FaceExpression | undefined,
@@ -182,7 +208,10 @@ const runScenarioSetup = async (
   keepChatTarget: boolean,
 ): Promise<void> => {
   // 顔認識した端末に30チャンク分の録画リクエストを送る。
-  recordEmit(detectedClientId, false);
+  // 操作者が録画中なら、そのウィンドウを顔認識で上書きしない。
+  if (!currentState.RECORD) {
+    recordEmit(detectedClientId, false);
+  }
 
   // 表情ごとに分岐する。
   switch (expression) {
@@ -191,10 +220,8 @@ const runScenarioSetup = async (
       if (expression === "surprised") {
         enableRandomRate();
       }
-      // neutral / surprised は既存の GLITCH.CHAT を解除する。
-      if (glitchState.glitch.CHAT) {
-        glitchState.glitch.CHAT = false;
-      }
+      // neutral / surprised は既存のグリッチを解除する。
+      disableGlitch();
 
       startChat(detectedClientId, generation, keepChatTarget);
       try {
@@ -208,12 +235,9 @@ const runScenarioSetup = async (
     case "angry":
     case "fearful":
     case "disgusted": {
-      // 負の感情では CHAT のグリッチ効果を有効化する。
-      // 既に有効な場合は、このシナリオの終了で解除しない。
-      if (!glitchState.glitch.CHAT) {
-        glitchState.glitch.CHAT = true;
-        releaseGlitchChat = true;
-      }
+      // 負の感情では CHAT / PLAYBACK のグリッチ効果を有効化する。
+      // 既に有効なストリームは、このシナリオの終了で解除しない。
+      enableGlitch();
       startChat(detectedClientId, generation, keepChatTarget);
       try {
         await execStreamPreparation("PLAYBACK", detectedClientId ?? "all");
@@ -223,10 +247,8 @@ const runScenarioSetup = async (
       break;
     }
     case "happy": {
-      // happy は既存の GLITCH.CHAT を解除する。
-      if (glitchState.glitch.CHAT) {
-        glitchState.glitch.CHAT = false;
-      }
+      // happy は既存のグリッチを解除する。
+      disableGlitch();
 
       // 検出端末とランダムなもう1台の間で通話を開始し、同時に CHAT も開始する。
       startWebRtcCall(detectedClientId, "faceDetect");
@@ -247,7 +269,9 @@ const startScenario = async (
   scenarioActive = true;
   stopPending = false;
   consecutiveMisses = 0;
-  releaseGlitchChat = false;
+  for (const stream of GLITCH_STREAMS) {
+    releaseGlitch[stream] = false;
+  }
   for (const stream of RANDOM_RATE_STREAMS) {
     releaseRandomRate[stream] = false;
   }
@@ -263,7 +287,7 @@ const startScenario = async (
 
 // 停止待ち中にアクティブ端末以外が検出したときの交代処理。
 // 停止カウントダウンを解除し、新しい端末で初回処理をやり直す。
-// GLITCH.CHAT / randomrate の所有権は交代前の状態を引き継ぎ、最終停止時に解除する。
+// GLITCH.CHAT / GLITCH.PLAYBACK / randomrate の所有権は交代前の状態を引き継ぎ、最終停止時に解除する。
 const takeOverScenario = async (
   expression: FaceExpression | undefined,
   detectedClientId: string,

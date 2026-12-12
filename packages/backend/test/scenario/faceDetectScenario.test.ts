@@ -211,14 +211,14 @@ describe("faceDetectScenario", () => {
   });
 
   it.each(["sad", "angry", "fearful", "disgusted"])(
-    "%s は GLITCH.CHAT を有効化して CHAT/PLAYBACK を開始し、停止時に解除する",
+    "%s は GLITCH.CHAT / GLITCH.PLAYBACK を有効化して CHAT/PLAYBACK を開始し、停止時に解除する",
     async (expression) => {
       await succeed(expression, "c1");
 
-      // CHAT のみ有効化し、PLAYBACK / TIMELAPSE は変更しない。
+      // CHAT と PLAYBACK を揃って有効化し、TIMELAPSE は変更しない。
       expect(mocks.glitchState.glitch).toEqual({
         CHAT: true,
-        PLAYBACK: false,
+        PLAYBACK: true,
         TIMELAPSE: false,
       });
       expect(mocks.execStop).not.toHaveBeenCalled();
@@ -241,7 +241,11 @@ describe("faceDetectScenario", () => {
 
       expect(mocks.execStop).toHaveBeenCalledTimes(1);
       expect(mocks.execStop).toHaveBeenLastCalledWith("all");
-      expect(mocks.glitchState.glitch.CHAT).toBe(false);
+      expect(mocks.glitchState.glitch).toEqual({
+        CHAT: false,
+        PLAYBACK: false,
+        TIMELAPSE: false,
+      });
       expect(mocks.sampleRateState.randomrate.CHAT).toBe(false);
       expect(mocks.sampleRateState.randomrate.PLAYBACK).toBe(false);
       expect(mocks.faceDetectRandomRateState.CHAT).toBe(false);
@@ -288,28 +292,46 @@ describe("faceDetectScenario", () => {
     expect(mocks.faceDetectRandomRateState.PLAYBACK).toBe(false);
   });
 
-  it("事前に GLITCH.CHAT が有効な場合、負の表情の停止後も維持する", async () => {
+  it("事前に GLITCH.CHAT が有効な場合、負の表情は PLAYBACK だけ有効化し、停止後も CHAT を維持する", async () => {
     mocks.glitchState.glitch.CHAT = true;
 
     await succeed("sad", "c1");
 
     expect(mocks.glitchState.glitch.CHAT).toBe(true);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
     await failTwice("c1");
     vi.advanceTimersByTime(STOP_DELAY_MS);
     expect(mocks.glitchState.glitch.CHAT).toBe(true);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(false);
+  });
+
+  it("事前に GLITCH.PLAYBACK が有効な場合、負の表情は CHAT だけ有効化し、停止後も PLAYBACK を維持する", async () => {
+    mocks.glitchState.glitch.PLAYBACK = true;
+
+    await succeed("angry", "c1");
+
+    expect(mocks.glitchState.glitch.CHAT).toBe(true);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
+    await failTwice("c1");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.glitchState.glitch.CHAT).toBe(false);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
   });
 
   it.each(["neutral", "happy", "surprised"])(
-    "%s は事前に有効な GLITCH.CHAT を解除する",
+    "%s は事前に有効な GLITCH.CHAT / GLITCH.PLAYBACK を解除する",
     async (expression) => {
       mocks.glitchState.glitch.CHAT = true;
+      mocks.glitchState.glitch.PLAYBACK = true;
 
       await succeed(expression, "c1");
 
       expect(mocks.glitchState.glitch.CHAT).toBe(false);
+      expect(mocks.glitchState.glitch.PLAYBACK).toBe(false);
       await failTwice("c1");
       vi.advanceTimersByTime(STOP_DELAY_MS);
       expect(mocks.glitchState.glitch.CHAT).toBe(false);
+      expect(mocks.glitchState.glitch.PLAYBACK).toBe(false);
     },
   );
 
@@ -322,6 +344,17 @@ describe("faceDetectScenario", () => {
     vi.advanceTimersByTime(STOP_DELAY_MS);
 
     expect(mocks.glitchState.glitch.CHAT).toBe(false);
+  });
+
+  it("負の表情の実行中に GLITCH.PLAYBACK を無効化した場合、停止時に再度有効化しない", async () => {
+    await succeed("sad", "c1");
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
+
+    mocks.glitchState.glitch.PLAYBACK = false;
+    await failTwice("c1");
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(false);
   });
 
   it("expression が無い場合は録画と停止判定だけ行う", async () => {
@@ -535,20 +568,23 @@ describe("faceDetectScenario", () => {
     expect(mocks.faceDetectRandomRateState.PLAYBACK).toBe(false);
   });
 
-  it("交代しても負の表情の GLITCH.CHAT 所有権を維持し、停止時に解除する", async () => {
+  it("交代しても負の表情の GLITCH.CHAT / GLITCH.PLAYBACK 所有権を維持し、停止時に解除する", async () => {
     await succeed("sad", "c1");
     expect(mocks.glitchState.glitch.CHAT).toBe(true);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
 
     await failTwice("c1");
     vi.advanceTimersByTime(1000);
 
     await succeed("angry", "c2");
     expect(mocks.glitchState.glitch.CHAT).toBe(true);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(true);
 
     await failTwice("c2");
     vi.advanceTimersByTime(STOP_DELAY_MS);
 
     expect(mocks.glitchState.glitch.CHAT).toBe(false);
+    expect(mocks.glitchState.glitch.PLAYBACK).toBe(false);
   });
 
   it("通知途絶で停止待ちに入った後も、別端末の検出で交代できる", async () => {

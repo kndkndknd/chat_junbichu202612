@@ -9,8 +9,7 @@ import { sinewaveChange } from "./sinewaveChange";
 import { parameterChange } from "../parameterChange";
 import { getTypeArr } from "./splitSpace/getTypeArr";
 import { mergeStreamTarget } from "../stream/mergeStreamTarget";
-import { recordReqEmit, voiceEmit } from "../socket/ioEmit";
-import { RECORD_CHUNK_COUNT } from "../stream/recordEmit";
+import { cancelRecordWindow, recordEmit } from "../stream/recordEmit";
 
 export const splitPlus = (
   stringArr: Array<string>,
@@ -24,15 +23,10 @@ export const splitPlus = (
       chatPreparation();
     } else if (string === "RECORD" || string === "REC") {
       if (!currentState.RECORD) {
-        currentState.RECORD = true;
-        recordReqEmit({ source: "PLAYBACK", chunkCount: RECORD_CHUNK_COUNT });
-        // if (cmdState.VOICE.length > 0) {
-        //   cmdState.VOICE.forEach((element) => {
-        //     voiceEmit(false, cmdState.voiceLang, element);
-        //   });
-        // }
+        // recordIndex 採番とサーバ側ウィンドウ開始を通常の RECORD と揃える。
+        recordEmit();
       } else {
-        currentState.RECORD = false;
+        cancelRecordWindow();
       }
     } else if (streamList.includes(string)) {
       currentState.stream[string] = true;

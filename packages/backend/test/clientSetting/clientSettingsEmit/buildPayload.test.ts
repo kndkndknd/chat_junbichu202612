@@ -22,12 +22,29 @@ describe("buildPayload", () => {
 
   test("facedetection は client.facedetection をそのまま返す", () => {
     (clientState.client as any).c1 = { facedetection: true, hanged: false };
-    expect(buildPayload("c1")).toEqual({ facedetection: true, hanged: false });
+    expect(buildPayload("c1")).toEqual({
+      facedetection: true,
+      hanged: false,
+      faceRotation: 0,
+    });
   });
 
   test("client.facedetection が false なら facedetection は false", () => {
     (clientState.client as any).c1 = { facedetection: false, hanged: true };
-    expect(buildPayload("c1")).toEqual({ facedetection: false, hanged: true });
+    expect(buildPayload("c1")).toEqual({
+      facedetection: false,
+      hanged: true,
+      faceRotation: 0,
+    });
+  });
+
+  test("faceRotation は client.faceRotation を返す", () => {
+    (clientState.client as any).c1 = {
+      facedetection: true,
+      hanged: false,
+      faceRotation: 270,
+    };
+    expect(buildPayload("c1")?.faceRotation).toBe(270);
   });
 
   test("hanged はそのまま反映される", () => {

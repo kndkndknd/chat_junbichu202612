@@ -8,9 +8,21 @@ import {
   metronome,
 } from "../webaudio";
 import { textPrint, erasePrint } from "../canvasEvent";
-import { flagState } from "../state";
+import { contextState, flagState } from "../state";
 import { videoBuffer, requestVideoBuffer } from "../mediaRecorder";
 import { stopCmd } from "./stopCmd";
+
+// AudioContext が無い制御端末（/nosound など）でも、LATENCY や録画要求は
+// 受け付ける。音声コマンドだけをスキップする。
+const AUDIO_COMMANDS = new Set([
+  "WHITENOISE",
+  "SINEWAVE",
+  "FEEDBACK",
+  "BASS",
+  "CLICK",
+  "SIMULATE",
+  "METRONOME",
+]);
 
 export const cmdFromServer = (cmd: {
   cmd: string;
@@ -24,6 +36,10 @@ export const cmdFromServer = (cmd: {
   gain?: number;
   solo?: boolean;
 }) => {
+  if (AUDIO_COMMANDS.has(cmd.cmd) && !contextState.audioContext) {
+    console.warn(`[cmdFromServer] skip audio command without AudioContext: ${cmd.cmd}`);
+    return;
+  }
   switch (cmd.cmd) {
     case "WHITENOISE":
       // erasePrint(stx, strCnvs);

@@ -9,6 +9,7 @@ vi.mock("../../src/state", () => ({
     paStreamClient: [] as string[],
     sinewaveClient: [] as string[],
     arduinoClient: {} as Record<string, boolean>,
+    faceRotationCommand: {} as Record<string, 0 | 90 | 270>,
   },
   bpmState: {} as Record<string, unknown>,
   cmdState: { VOICE: [] as string[] },
@@ -50,6 +51,7 @@ const reset = () => {
   clientState.paStreamClient = ["a", "b"];
   clientState.sinewaveClient = ["a", "b"];
   clientState.arduinoClient = { a: true, b: true };
+  clientState.faceRotationCommand = { a: 90, b: 270 };
   for (const key of Object.keys(bpmState)) delete (bpmState as any)[key];
   bpmState.a = {};
   bpmState.b = {};
@@ -86,6 +88,12 @@ describe("disconnectFromClient", () => {
     expect(streamState.target.PLAYBACK).toEqual(["b"]);
     expect(streamState.target.CHAT).toEqual(["b"]);
     expect(streamState.loop.PLAYBACK).toEqual([]);
+  });
+
+  test("removeClientState は検出用フレーム回転の保存値を消さない", () => {
+    removeClientState("a");
+
+    expect(clientState.faceRotationCommand).toEqual({ a: 90, b: 270 });
   });
 
   test("sanitizeClientReferences は未接続 ID を全参照から除去する", () => {

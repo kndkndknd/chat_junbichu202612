@@ -13,8 +13,9 @@ pnpm workspace（`packages/*`）です。
 | `packages/frontend` | Vite アプリ。ビルド成果物は `packages/backend/static` に出力され、backend が配信する。 |
 | `types/` | backend / frontend 共有の `.d.ts`。相対 import（例: backend から `../../../../types`）で参照する。 |
 | `crate/`, `packages/frontend/crate/` | wasm-bindgen の Rust クレート（`simulate` / `tuner`）。ビルドは手動（wasm-pack は package script に無い）。生成 glue `packages/frontend/src/wasm/simulate.js` は追跡対象。 |
-| `document/` | 設計・検証ドキュメント（`redis.md`, `WebSocket.md`, `voice.md`, `videoBuffer.md`, `recordEmit.md`, `faceDetect.md`, `webRtcCall.md`, `gainController.md`, `tile.md`, `Timer.md`, `snowleopard.md`, `splitRandomRate.md`, `generateScenario.md`, `review.md`, `backend_test.md`, `frontend_test.md`, `frontend/quantize.md`）。 |
-| `docker/` | Redis / nginx の docker-compose。 |
+| `document/` | 設計・検証ドキュメント（`redis.md`, `WebSocket.md`, `voice.md`, `videoBuffer.md`, `recordEmit.md`, `recordFaceMask.md`, `faceDetect.md`, `webRtcCall.md`, `gainController.md`, `tile.md`, `Timer.md`, `snowleopard.md`, `splitRandomRate.md`, `generateScenario.md`, `review.md`, `backend_test.md`, `frontend_test.md`, `frontend/quantize.md`）。 |
+| `docker/` | Redis / nginx / face-mask の docker-compose。 |
+| `services/face-mask` | Linux向け顔白抜きsidecar（Python 3.12 + MediaPipe）。Docker Composeで起動。 |
 
 ## 動作環境とセットアップ
 
@@ -39,14 +40,42 @@ pnpm workspace（`packages/*`）です。
 | `MONGO_DB` | `itsuki` | MongoDB データベース名。 |
 | `REMOVE_FACE_ENABLED` | `false` | `true` で `POST /api/face-mask` を有効化。 |
 | `REMOVE_FACE_BIN` | 未設定 | `remove-faces` バイナリの絶対パス。有効化時は必須。 |
+| `REMOVE_FACE_TOKEN` | 未設定 | `POST /api/face-mask` の Bearer トークン。有効化時は必須。未設定なら503。 |
+| `REMOVE_FACE_RATE_LIMIT_PER_MINUTE` | `10` | face-mask のIP単位レート制限。 |
 | `REMOVE_FACE_TIMEOUT_MS` | `60000` | 1画像あたりのSwift処理タイムアウト。 |
 | `REMOVE_FACE_CONCURRENCY` | `1` | 同時に起動するSwiftプロセス数。 |
+| `FACE_MASK_ENABLED` | `false` | RECORD画像のLinux向け白抜きを有効化。 |
+| `FACE_MASK_SIDECAR_URL` | `http://127.0.0.1:8091` | face-mask sidecarのURL。 |
+| `FACE_MASK_API_TOKEN` | 未設定 | 状態確認APIのBearerトークン。未設定ならAPI無効。 |
+| `FACE_MASK_SETTLE_MS` | `3000` | 録画終了後のデバウンス。 |
+| `FACE_MASK_MAX_WAIT_MS` | `3600000` | sidecar停止時にfail-openするまでの時間（60分）。 |
+| `FACE_MASK_MIN_CONFIDENCE` | `0.5` | sidecarの顔検出最低信頼度。 |
+| `FACE_MASK_MAX_FACES` | `8` | sidecarの1画像あたり最大顔数。 |
+| `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量。 |
+| `PLAYBACK_MAX_CHUNKS` | `3000` | Redis に保持する PLAYBACK チャンク上限。古いものからLTRIM。 |
+| `WEBRTC_FACE_DETECT_AUTO_ANSWER` | `false` | `true` のときだけ顔認識由来の通話を自動応答。既定は承諾UI必須。 |
 
 画像モードはmacOS専用です。SwiftとNode.jsを同一Macで動かし、`REMOVE_FACE_BIN` にビルド済みバイナリを指定します。詳細は [document/removeFaceImageMode.md](./document/removeFaceImageMode.md) を参照してください。
+RECORD画像（PLAYBACK）のLinux向け白抜きは `services/face-mask` のsidecarとバックエンド連携まで実装済みです。`FACE_MASK_ENABLED=true` とsidecarの起動が必要です。詳細は [document/recordFaceMask.md](./document/recordFaceMask.md) を参照してください。
 
 ```dotenv
 REMOVE_FACE_ENABLED=true
 REMOVE_FACE_BIN=/Users/knd/removeFace/.build/remove-faces
+REMOVE_FACE_TOKEN=change-me
+```
+
+LinuxのRECORD白抜きを使う場合は、sidecarを起動して次を設定する。
+
+```dotenv
+FACE_MASK_ENABLED=true
+FACE_MASK_SIDECAR_URL=http://127.0.0.1:8091
+FACE_MASK_API_TOKEN=change-me
+FACE_MASK_MIN_CONFIDENCE=0.5
+FACE_MASK_UPPER_ARCH_INSET=0.20
+```
+
+```bash
+docker compose -f docker/docker-compose.yml up -d face-mask
 ```
 
 ### インストール
@@ -135,7 +164,7 @@ pnpm install
 | `GLITCH` | カメラ画像のグリッチ（音声はリバーブ）。単体で全トグル、`ON`/`TRUE`・`OFF`/`FALSE` で全指定、`CHAT`/`PLAYBACK`/`TIMELAPSE` で個別トグル。 |
 | `GRID` | BPM グリッド再生。 |
 | `VOICE` | その端末の読み上げモードをトグル（`<index> VOICE ON/OFF` で指定端末を設定）。詳細は [voice.md](./document/voice.md)。 |
-| `RANDOM` | PLAYBACK / UPLOAD の再生順をランダム化。 |
+| `RANDOM` | PLAYBACK / UPLOAD の再生順ランダム化をトグル（PLAYBACK は既定ON）。 |
 | `TWICE` / `HALF` | 現在のサイン波周波数を 2 倍 / 1/2。 |
 | `FUSEJI` / `EMOJI` | emoji 表示フラグをトグル。 |
 | `FILTER` | 全ストリームの filter フラグをトグル。 |
@@ -147,6 +176,7 @@ pnpm install
 | --- | --- |
 | `SELF` | その端末のみで発音する self フラグをトグル。 |
 | `FACEDETECT` | 入力端末の顔認識をトグル。既定は ON。ナイトモード中は OFF 固定で ON にできない。 |
+| `90DEG` / `270DEG` / `0DEG` | 入力端末の検出用フレームを時計回りに 90 / 270 度回転するモード。ワイヤーフレームも生カメラの向きに戻して描画する。同じ角度の再入力または `0DEG` で解除。設定は端末ごとに保存される。 |
 | `WEBRTC` | 入力端末ともう1台の間で WebRTC 通話を開始。もう一度入力すると終了。`<index> WEBRTC` で指定番号の端末と通話（自分の番号ならランダム）。コマンド由来の通話は相手端末の承諾が必要。15秒以内に answer が返らない場合は `timeout` で終了する。通話の受信音量は `GAIN WEBRTC` で調整する。 |
 | `MUTE` / `UNMUTE` | 全端末の音声出力をミュート / 解除。`MUTE ON` / `MUTE OFF` も可。 |
 | `NIGHTMODE` / `MORNINGMODE` | 全端末のナイトモードを開始 / 解除。詳細は [nightMode.md](./document/nightMode.md)。 |
@@ -228,9 +258,13 @@ pnpm install
 | POST | `/api/nightmode` | ナイトモードを ON/OFF（`body.value` が `true` で ON、`false` で OFF）。 |
 | POST | `/api/clear-buffer` | Redis の streamBuffer をクリア（`body.stream` 省略時は `CHAT/EMPTY/KICK/SNARE/HAT` 以外）。 |
 | POST | `/api/parameter/reset` | パラメータを初期化（`body.targets` 省略時は全パラメータ。対象は `PORTAMENT/SAMPLERATE/GLITCH/GRID/QUANTIZE/RANDOM/VOICE/FILTER/GAIN/FADE/BPM/CLICKFREQ`。`VOICE` は `voiceLang` も `en-US` に戻す）。 |
-| POST | `/api/face-mask` | Redis `chats` の最新エントリの `video`（JPEG Data URL）をSwiftで白抜きし、JSONのBase64 JPEGで返す。リクエスト本文に画像は含めない。`REMOVE_FACE_ENABLED=true` と `REMOVE_FACE_BIN` が必要。 |
+| POST | `/api/face-mask` | Redis `chats` の最新エントリの `video`（JPEG Data URL）をSwiftで白抜きし、JSONのBase64 JPEGで返す。リクエスト本文に画像は含めない。`REMOVE_FACE_ENABLED=true` / `REMOVE_FACE_BIN` / `REMOVE_FACE_TOKEN` が必要で、`Authorization: Bearer <token>` を要求する。 |
+| GET | `/api/face-mask/health` | face-maskの有効状態とsidecar health。`FACE_MASK_API_TOKEN` のBearer認証が必要。 |
+| GET | `/api/face-mask/records` | RECORD白抜き状態の一覧。`FACE_MASK_API_TOKEN` のBearer認証が必要。 |
+| GET | `/api/face-mask/records/:recordIndex` | 指定 `recordIndex` の白抜き状態。 |
+| POST | `/api/face-mask/records/:recordIndex/retry` | 指定 `recordIndex` を再処理キューへ投入。 |
 
-`/vosk` は `static/html/vosk.html` が配置されている場合のみ有効です（このリポジトリには含まれていません）。静的ファイルは `packages/backend/static` から配信します。CORS は全許可です。
+`/vosk` は `static/html/vosk.html` が配置されている場合のみ有効です（このリポジトリには含まれていません）。静的ファイルは `packages/backend/static` から配信します。CORS は `/api/face-mask` 配下を除いて全許可です（face-mask は Bearer トークン必須）。
 
 `POST /api/face-mask` は画像をリクエスト本文に含めないため、`Express.json()` の100KB上限は変更していません。レスポンスはBase64 JPEGを含むため、リバースプロキシのバッファリングとクライアント側のメモリ上限を確認してください。
 
@@ -238,19 +272,21 @@ pnpm install
 
 ## 自動化・シナリオ
 
-- `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`replay` はコマンドログの再生、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT 有効化（停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT 解除。検出ループごとの成功／失敗通知を受け取り、アクティブ端末の2回連続失敗（または通知途絶）から5秒後に全停止する。停止待ち中に別端末が検出した場合は、その端末で初回処理をやり直して停止をキャンセルする（交代）。
+- `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`replay` はコマンドログの再生、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT / GLITCH.PLAYBACK 有効化（このシナリオが有効化したストリームだけ停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT / GLITCH.PLAYBACK 解除。検出ループごとの成功／失敗通知を受け取り、アクティブ端末の2回連続失敗（または通知途絶）から5秒後に全停止する。停止待ち中に別端末が検出した場合は、その端末で初回処理をやり直して停止をキャンセルする（交代）。
 - `src/nightMode/`: 19:00〜翌11:00（月曜を除く）に自動でナイトモードを ON/OFF。顔認識は既定 ON だが、ナイトモード中は強制 OFF（`FACEDETECT` でも ON 不可）にし、シナリオを停止する（タイムラプスは常時記録しない）。全端末を暗転・消音する。`POST /api/nightmode` と `NIGHTMODE` / `MORNINGMODE` コマンドでも手動切替できる。詳細は [nightMode.md](./document/nightMode.md)。
-- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` は自動応答、`WEBRTC` コマンドは answerer の承諾後に通話を開始する。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の5秒後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
+- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` も既定で answerer の承諾が必要で、`WEBRTC_FACE_DETECT_AUTO_ANSWER=true` のときだけ自動応答する。`WEBRTC` コマンドは常に answerer の承諾後に通話を開始する。承諾 UI 非対応の旧クライアントは answerer に選ばない。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の5秒後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
 - `src/schedule/`: `HH:MM(:SS)` 指定やログ JSON からの予約実行。
 - `src/rotate/`: M5Stack の relay HTTP API（rotation / vibration）制御。
 - `src/arduinoAccess/`: Arduino の HTTP API（test / relay / cramp / oneshot）制御。
 
 ## 外部サービスと運用スクリプト
 
-- `src/mongo/`: MongoDB 接続と Redis⇔Mongo の取り込み、yesterday 復元ローダー（現在呼び出しはコメントアウト）、flush（呼び出し元なし）。
+- `src/mongo/`: MongoDB 接続と Redis⇔Mongo の取り込み、flush（呼び出し元なし）。
 - `src/mongoAccess/` / `src/stream/toPostgres/`: `DB_HOST` の外部 API（Postgres 系）への保存・取得。
 - `packages/backend/scripts/`（package script 未登録。`pnpm -F backend exec tsx scripts/xxx.ts` で手動実行）
   - `redisToMongo.ts`: Redis streamBuffer（PLAYBACK / TIMELAPSE）→ Mongo。
+  - `faceMaskBackfill.ts`: Mongo `PLAYBACK` のRECORD JPEGをsidecarで白抜き（`--dry-run` / `--apply`）。
+  - `faceMaskStatus.ts`: 白抜き状態の一覧、sidecar health、手動リトライ。
   - `mongoToRedis.ts`: Mongo → Redis（任意で日付フィルタ）。
   - `redisHalveByRecordIndex_rename.ts`: recordIndex グループの間引き（`--dry-run` 対応）。
   - `copyJsonAssets.mjs`: `build` から呼ばれる JSON アセットコピー。

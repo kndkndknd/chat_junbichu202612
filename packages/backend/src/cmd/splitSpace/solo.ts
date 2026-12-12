@@ -3,9 +3,11 @@ import {
   previousState,
   clientState,
   cmdState,
+  bpmState,
 } from "../../state";
-import { cmdEmit } from "../../socket/ioEmit";
+import { cmdEmit, stringEmit } from "../../socket/ioEmit";
 import { cmdList, streamList } from "../../data";
+import { millisecondsPerBeat } from "../../util/bpmCalc";
 
 export const solo = (stringArr: string[], arrTypeArr: string[]) => {
   if (Object.keys(cmdList).includes(stringArr[0])) {
@@ -17,20 +19,44 @@ export const solo = (stringArr: string[], arrTypeArr: string[]) => {
     previousState.RECORD = currentState.RECORD;
 
     const cmd = cmdList[stringArr[0]];
-    // 歯抜けがあっても安全なように、現存する index の配列からランダム選択する
-    const indices = Object.keys(clientState.client).map(
-      (id) => clientState.client[id].index
+    // 音声コマンドは cmdClient の音声端末だけを対象にする。
+    // /nosound など AudioContext を持たない端末を選ばない。
+    const audioClients = clientState.cmdClient.filter(
+      (id) => clientState.client[id] !== undefined,
     );
-    const pickedIndex = indices[Math.floor(Math.random() * indices.length)];
-    const fallbackTarget = Object.keys(clientState.client).find(
-      (id) => clientState.client[id].index === pickedIndex
+    const currentTargets = (currentState.cmd[cmd] ?? []).filter((id) =>
+      audioClients.includes(id),
     );
     const soloTarget =
-      currentState.cmd[cmd].length > 0
-        ? currentState.cmd[cmd][
-            Math.floor(Math.random() * currentState.cmd[cmd].length)
+      currentTargets.length > 0
+        ? currentTargets[
+            Math.floor(Math.random() * currentTargets.length)
           ]
-        : fallbackTarget;
+        : audioClients[Math.floor(Math.random() * audioClients.length)];
+    if (soloTarget === undefined) {
+      stringEmit("SOLO: no audio client", true);
+      return;
+    }
+    const payload: {
+      cmd: string;
+      flag: boolean;
+      gain: number;
+      solo: boolean;
+      value?: number;
+    } = {
+      cmd: cmd,
+      flag: true,
+      gain: cmdState.GAIN[cmd],
+      solo: true,
+    };
+    if (cmd === "METRONOME") {
+      const bpm = bpmState[soloTarget]?.bpm;
+      if (bpm === undefined) {
+        stringEmit("SOLO: metronome target is unavailable", true);
+        return;
+      }
+      payload.value = millisecondsPerBeat(bpm);
+    }
     for (let stream in currentState.stream) {
       currentState.stream[stream] = false;
     }
@@ -41,21 +67,7 @@ export const solo = (stringArr: string[], arrTypeArr: string[]) => {
         currentState.cmd[currendCmd] = [];
       }
     }
-    cmdEmit(
-      soloTarget,
-      {
-        cmd: cmd,
-        flag: true,
-        gain: cmdState.GAIN[cmd],
-        solo: true,
-      }
-    );
-    // ioState?.io.to(soloTarget).emit("cmdFromServer", {
-    //   cmd: cmd,
-    //   flag: true,
-    //   gain: cmdState.GAIN[cmd],
-    //   solo: true,
-    // });
+    cmdEmit(soloTarget, payload);
     console.log("solo: コマンドソロ", cmd, soloTarget);
   } else if (streamList.includes(stringArr[0])) {
     // STREAMソロ

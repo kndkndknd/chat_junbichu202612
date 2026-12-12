@@ -114,7 +114,7 @@ ws.send({ type: "connected", data: { id } })  ← クライアントに ID を�
 
 | イベント | データ型 | 処理 |
 |---|---|---|
-| `connectFromClient` | `{ clientMode, urlPathName, width, height, isMobile, deviceId? }` | `connectFromClient()` でクライアント状態を初期化、成功時 `debugFromServer` を返す。パスに `nosound` を含む場合はカメラ・マイクを初期化しない制御専用クライアントとして登録される |
+| `connectFromClient` | `{ clientMode, urlPathName, width, height, isMobile, deviceId?, supportsCallConsent? }` | `connectFromClient()` でクライアント状態を初期化、成功時 `debugFromServer` を返す。`supportsCallConsent: true` の端末だけ WebRTC の answerer 候補になる。パスに `nosound` を含む場合はカメラ・マイクを初期化しない制御専用クライアントとして登録される |
 | `resizeFromClient` | `{ width, height }` | `updateClientSize()` で既存クライアントの position を更新（登録は行わない） |
 | `charFromClient` | `string` | `connectFromClient` 済みクライアントのみ `charProcess()` でコマンド文字を蓄積・解析 |
 | `clearStringFromClient` | なし | 入力途中の文字列を破棄し、`erasePrintEmit()` で表示を消す |
@@ -127,7 +127,7 @@ ws.send({ type: "connected", data: { id } })  ← クライアントに ID を�
 | `gainFromClient` | `gainStateType` | `gainFromClient()` でゲイン設定を反映 |
 | `gainReqFromClient` | なし | `gainReqFromClient()` で現在のゲイン設定を返す |
 | `rotateReqFromClient` | `boolean` | `m5Switch("rotation", data)` で M5Stack の回転を制御 |
-| `faceDetectFromClient` | `{ detected: true, x, width, height, expression? }` / `{ detected: false }` | 検出ループごとの成功／失敗通知。`receiveFaceDetectResult` がシナリオ開始・継続・停止待ち中の交代を判定し、アクティブ端末の失敗2回連続（または通知途絶）から5秒後に停止する。シナリオ開始時と交代時にカウンタをインクリメント。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` は CHAT + PLAYBACK を即時開始、`surprised` は CHAT / PLAYBACK randomrate を停止まで有効化、負の4表情は GLITCH.CHAT を有効化し停止時に解除、`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT を解除、`happy` は WebRTC 通話と CHAT を同時に開始 |
+| `faceDetectFromClient` | `{ detected: true, x, width, height, expression? }` / `{ detected: false }` | 検出ループごとの成功／失敗通知。`receiveFaceDetectResult` がシナリオ開始・継続・停止待ち中の交代を判定し、アクティブ端末の失敗2回連続（または通知途絶）から5秒後に停止する。シナリオ開始時と交代時にカウンタをインクリメント。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` は CHAT + PLAYBACK を即時開始、`surprised` は CHAT / PLAYBACK randomrate を停止まで有効化、負の4表情は GLITCH.CHAT / GLITCH.PLAYBACK を有効化し、このシナリオが有効化したストリームだけ停止時に解除、`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除、`happy` は WebRTC 通話と CHAT を同時に開始 |
 | `webRtcOfferFromClient` | `{ callId, to, offer }` | 通話相手へ offer を転送（offerer のみ） |
 | `webRtcAnswerFromClient` | `{ callId, to, answer }` | offerer へ answer を転送（answerer のみ） |
 | `webRtcIceFromClient` | `{ callId, to, candidate }` | 通話相手へ ICE candidate を転送 |
@@ -336,7 +336,7 @@ socketState.socket.on("connected", (data) => {
 | `mediaRecFromServer` | 保持した録画（`VIDEOBUFFER`）を受信して `playRecording` で再生 |
 | `wholeCmdFromServer` | WHOLEコマンド処理 |
 | `personDetectFromServer` | フリッカリング演出 |
-| `webRtcCallStartFromServer` | `{ callId, peerId, role, origin }` で通話開始。`role` は `offerer` / `answerer`、`origin` は `faceDetect` / `command`。`command` の answerer は承諾が必要 |
+| `webRtcCallStartFromServer` | `{ callId, peerId, role, origin, autoAnswer? }` で通話開始。`role` は `offerer` / `answerer`、`origin` は `faceDetect` / `command`。`autoAnswer=true` 以外は answerer の承諾が必要 |
 | `webRtcOfferFromServer` | `{ callId, from, offer }` を受信して answer を作成 |
 | `webRtcAnswerFromServer` | `{ callId, from, answer }` を offerer が適用 |
 | `webRtcIceFromServer` | `{ callId, from, candidate }` を RTCPeerConnection に追加 |

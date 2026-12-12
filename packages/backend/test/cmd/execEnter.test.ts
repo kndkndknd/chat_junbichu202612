@@ -92,6 +92,7 @@ vi.mock("../../src/webRTC/callSession", () => ({
 
 import { execEnter, execWebRtcCommand } from "../../src/cmd/execEnter";
 import { faceDetectKey } from "../../src/clientSetting/faceDetectPersistence";
+import { faceRotationKey } from "../../src/clientSetting/faceRotationPersistence";
 import { clientState } from "../../src/state/states/clientState";
 import { flagState } from "../../src/state/states/flagState";
 import { streamState } from "../../src/state/states/streamState";
@@ -106,6 +107,9 @@ describe("execEnter", () => {
     clientState.sinewaveClient = [];
     for (const key of Object.keys(clientState.faceDetectCommand)) {
       delete clientState.faceDetectCommand[key];
+    }
+    for (const key of Object.keys(clientState.faceRotationCommand ?? {})) {
+      delete clientState.faceRotationCommand![key];
     }
     Object.values(streamState.filter).forEach((filter) => {
       filter.flag = false;
@@ -219,7 +223,7 @@ describe("execEnter", () => {
       clientState.faceDetectCommand[faceDetectKey("10.0.0.1", "/1")],
     ).toBe(true);
     expect(mocks.clientSettingEmit).toHaveBeenCalledWith(
-      { facedetection: true, hanged: false },
+      { facedetection: true, hanged: false, faceRotation: 0 },
       "c1",
     );
     expect(mocks.stringEmit).toHaveBeenCalledWith(
@@ -235,7 +239,7 @@ describe("execEnter", () => {
       clientState.faceDetectCommand[faceDetectKey("10.0.0.1", "/1")],
     ).toBe(false);
     expect(mocks.clientSettingEmit).toHaveBeenLastCalledWith(
-      { facedetection: false, hanged: false },
+      { facedetection: false, hanged: false, faceRotation: 0 },
       "c1",
     );
   });
@@ -245,6 +249,80 @@ describe("execEnter", () => {
 
     expect(mocks.stringEmit).toHaveBeenCalledWith(
       "FACEDETECT: client is not registered",
+      true,
+      "missing",
+    );
+    expect(mocks.clientSettingEmit).not.toHaveBeenCalled();
+  });
+
+  it("90DEG / 270DEG は検出用フレームの回転角を設定して保存する", async () => {
+    clientState.client.c1 = {
+      index: 1,
+      self: false,
+      facedetection: true,
+      hanged: false,
+      ipAddress: "10.0.0.1",
+      urlPathName: "/1",
+    } as any;
+
+    await execEnter("90DEG", "c1");
+
+    expect(clientState.client.c1.faceRotation).toBe(90);
+    expect(
+      clientState.faceRotationCommand![faceRotationKey("10.0.0.1", "/1")],
+    ).toBe(90);
+    expect(mocks.clientSettingEmit).toHaveBeenLastCalledWith(
+      { facedetection: true, hanged: false, faceRotation: 90 },
+      "c1",
+    );
+    expect(mocks.stringEmit).toHaveBeenCalledWith(
+      "ROTATEDETECT 90",
+      true,
+      "c1",
+    );
+
+    await execEnter("270DEG", "c1");
+
+    expect(clientState.client.c1.faceRotation).toBe(270);
+    expect(
+      clientState.faceRotationCommand![faceRotationKey("10.0.0.1", "/1")],
+    ).toBe(270);
+    expect(mocks.stringEmit).toHaveBeenLastCalledWith(
+      "ROTATEDETECT 270",
+      true,
+      "c1",
+    );
+  });
+
+  it("同じ回転角をもう一度入力すると解除し、0DEG でも解除する", async () => {
+    clientState.client.c1 = {
+      index: 1,
+      self: false,
+      facedetection: true,
+      hanged: false,
+      ipAddress: "10.0.0.1",
+      urlPathName: "/1",
+      faceRotation: 90,
+    } as any;
+
+    await execEnter("90DEG", "c1");
+    expect(clientState.client.c1.faceRotation).toBe(0);
+    expect(mocks.stringEmit).toHaveBeenLastCalledWith(
+      "ROTATEDETECT 0",
+      true,
+      "c1",
+    );
+
+    clientState.client.c1.faceRotation = 270;
+    await execEnter("0DEG", "c1");
+    expect(clientState.client.c1.faceRotation).toBe(0);
+  });
+
+  it("回転コマンドは未登録クライアントでは設定を変更しない", async () => {
+    await execEnter("90DEG", "missing");
+
+    expect(mocks.stringEmit).toHaveBeenCalledWith(
+      "ROTATEDETECT: client is not registered",
       true,
       "missing",
     );
@@ -269,7 +347,7 @@ describe("execEnter", () => {
       clientState.faceDetectCommand[faceDetectKey("10.0.0.1", "/1")],
     ).toBeUndefined();
     expect(mocks.clientSettingEmit).toHaveBeenCalledWith(
-      { facedetection: false, hanged: false },
+      { facedetection: false, hanged: false, faceRotation: 0 },
       "c1",
     );
     expect(mocks.stringEmit).toHaveBeenCalledWith(
@@ -364,11 +442,13 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     mocks.startWebRtcCall.mockReturnValue({
       callId: "call-1",
@@ -392,11 +472,13 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     mocks.startWebRtcCall.mockReturnValue({
       callId: "call-1",
@@ -420,6 +502,7 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
 
     execWebRtcCommand("c1", 9);
@@ -437,6 +520,7 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     clientState.client.snow = {
       index: 2,
@@ -447,6 +531,7 @@ describe("execEnter", () => {
       index: 3,
       stream: false,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
 
     execWebRtcCommand("c1", 2);
@@ -470,11 +555,13 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
+      supportsCallConsent: true,
     } as any;
     mocks.getActiveWebRtcCall.mockReturnValue({
       callId: "call-1",

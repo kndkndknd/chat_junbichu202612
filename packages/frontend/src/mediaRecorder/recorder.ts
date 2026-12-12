@@ -100,6 +100,9 @@ export function recordAll(
   stream: MediaStream,
   durationMs: number,
 ): Promise<Recording[]> {
+  // /nosound などストリーム未初期化の端末では録画しない。
+  // MediaRecorder(null) で reject する代わりに空結果を返す。
+  if (!stream) return Promise.resolve([]);
   const targets = supportedContainers()
   if (targets.length === 0) {
     return Promise.reject(

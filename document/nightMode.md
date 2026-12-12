@@ -10,6 +10,8 @@
 | --- | --- | --- |
 | 顔認識 | 全端末を `facedetection: false` にし、元の設定を保存。`FACEDETECT` コマンドでも ON にできない | 保存した設定へ復元 |
 | シナリオ | `stopScenarioItsuki()` と `stopAllScenarioTimers()` | 自動再開はしない |
+| ストリーム / 録画 | `execStop("", "ALL")` で手動開始分も停止 | 自動再開はしない |
+| WebRTC 通話 | サーバ側で `endWebRtcCall("nightMode")`。フロントも送信トラックを無効化 | 通話の自動再開はしない。解除時にトラックを再有効化 |
 | タイムラプス | 常時記録しない（`timelapseFromServer` は送るが録画には影響しない） | 同左 |
 | 画面 | `blackFromServer` で全画面黒オーバーレイ | `blackOffFromServer` で解除 |
 | 音声 | `masterMuteFromServer` で最終出力を 0 | `masterUnmuteFromServer` で解除 |
@@ -21,7 +23,8 @@
   解除時はナイトモード前の ON/OFF に戻る。
 - Web Audio は `masterPanner → nightModeGain → muteGain → destination` の順で、
   ナイトモード専用の `nightModeGain` を 0 にする。通常の `MUTE` / `MASTER` 音量とは独立。
-- `speechSynthesis` と WebRTC の通話音声も `flagState.nightMode` に追従して停止する。
+- `speechSynthesis` は `flagState.nightMode` で停止する。WebRTC は受信音声のミュートだけでなく、
+  サーバ側で通話を終了し、送信トラックも無効化する。
 - 暗転中にキー入力すると、その端末だけ暗転を解除できる（`/counter` を除く）。
   音声のミュートは解除されない。
 

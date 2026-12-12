@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   stopFaceDetection: vi.fn(),
   blockFaceDetection: vi.fn(),
   resetFaceDetectionTracking: vi.fn(),
+  setFaceRotation: vi.fn(),
   recordAll: vi.fn(),
   uploadRecording: vi.fn(),
   playRecording: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock("../../src/faceApi", () => ({
   stopFaceDetection: mocks.stopFaceDetection,
   blockFaceDetection: mocks.blockFaceDetection,
   resetFaceDetectionTracking: mocks.resetFaceDetectionTracking,
+  setFaceRotation: mocks.setFaceRotation,
 }));
 vi.mock("../../src/mediaRecorder", () => ({
   recordAll: mocks.recordAll,
@@ -183,6 +185,30 @@ describe("socket handler wiring", () => {
     expect(mocks.stopFaceDetection).toHaveBeenCalledTimes(1);
   });
 
+  it("clientSettingsFromServer は検出用フレームの回転角を反映する", () => {
+    mocks.initFaceDetection.mockResolvedValue(undefined);
+
+    fire("clientSettingsFromServer", {
+      facedetection: true,
+      hanged: false,
+      faceRotation: 270,
+    });
+
+    expect(mocks.setFaceRotation).toHaveBeenCalledWith(270);
+    expect(mocks.initFaceDetection).toHaveBeenCalledTimes(1);
+  });
+
+  it("顔認識が停止中でも回転角を保持する", () => {
+    fire("clientSettingsFromServer", {
+      facedetection: false,
+      hanged: false,
+      faceRotation: 90,
+    });
+
+    expect(mocks.setFaceRotation).toHaveBeenCalledWith(90);
+    expect(mocks.stopFaceDetection).toHaveBeenCalledTimes(1);
+  });
+
   it("bpmFromServer / quantizeFromServer を対応する処理へ渡す", () => {
     const bpm = { bpm: 120, source: ["CHAT"] };
     fire("bpmFromServer", bpm);
@@ -232,6 +258,26 @@ describe("socket handler wiring", () => {
     expect(mocks.streamPlay).toHaveBeenCalledWith(
       "STREAM",
       expect.objectContaining({ source: "PLAYBACK" }),
+    );
+  });
+
+  it("streamFromServer の index を次チャンク要求にも引き継ぐ", () => {
+    const data = {
+      source: "PLAYBACK",
+      audio: new Float32Array(1),
+      sampleRate: 44100,
+      glitch: false,
+      bufferSize: 8192,
+      index: 7,
+    };
+
+    fire("streamFromServer", data);
+
+    expect(mocks.streamReq).toHaveBeenCalledWith(
+      fakeSocket,
+      "STREAM",
+      expect.objectContaining({ source: "PLAYBACK", index: 7 }),
+      { source: "PLAYBACK", index: 7 },
     );
   });
 });

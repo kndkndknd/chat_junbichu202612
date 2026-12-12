@@ -19,6 +19,8 @@ const makeConfig = (
   concurrency: 1,
   maxQueue: 2,
   protocolVersion: 1,
+  authToken: "test-token",
+  rateLimitPerMinute: 10,
   ...overrides,
 });
 
@@ -30,7 +32,10 @@ const makeService = (
 ) => {
   const fake = createFakeBinary(mode);
   fakeBinaries.push(fake);
-  return new RemoveFaceImageService(makeConfig(fake.binaryPath, overrides));
+  return new RemoveFaceImageService(
+    makeConfig(fake.binaryPath, overrides),
+    "darwin",
+  );
 };
 
 afterEach(() => {
@@ -114,10 +119,23 @@ describe("RemoveFaceImageService", () => {
   test("バイナリ不在を拒否する", async () => {
     const service = new RemoveFaceImageService(
       makeConfig("/tmp/does-not-exist-remove-faces"),
+      "darwin",
     );
 
     await expect(service.ensureReady()).rejects.toMatchObject({
       code: "BINARY_NOT_EXECUTABLE",
+      httpStatus: 503,
+    });
+  });
+
+  test("macOS 以外は UNSUPPORTED_PLATFORM を返す", async () => {
+    const service = new RemoveFaceImageService(
+      makeConfig("/tmp/does-not-exist-remove-faces"),
+      "linux",
+    );
+
+    await expect(service.ensureReady()).rejects.toMatchObject({
+      code: "UNSUPPORTED_PLATFORM",
       httpStatus: 503,
     });
   });
