@@ -33,11 +33,41 @@
 `packages/backend/src/nightMode/nightModeSchedule.ts`
 
 - 1分ごとに現在時刻を判定する。
-- ON ウィンドウは **19:00〜翌11:00**。
-- **月曜は境界を発火しない**。日曜19:00の ON は月曜中維持され、火曜11:00に OFF になる。
+- 基本の ON ウィンドウは **19:00〜翌11:00**。
+- **月曜は基本ルールの境界を発火しない**。日曜19:00の ON は月曜中維持され、火曜11:00に OFF になる。
 - サーバ起動時にウィンドウ内（または月曜）なら即 ON。
 - 手動で ON/OFF した場合、スケジューラの次回境界まではその状態を維持する
   （手動状態は Redis 等へ永続化しない。再起動時は時刻から再判定する）。
+
+### 日時指定の追加 ON 区間
+
+`config/nightModeOverrides.json` の `overrides` に ON 区間を列挙すると、基本ルールに
+加えてその区間を ON にする。区間内は通常ウィンドウ外でも ON、区間の終了時刻では
+基本ルールが ON を維持していても強制 OFF になる（終了後は次の通常 ON 開始まで OFF）。
+設定変更はサーバ再起動で反映する。
+
+```json
+{
+  "overrides": [
+    {
+      "start": "2026-12-14T19:00:00+09:00",
+      "end": "2026-12-16T11:00:00+09:00"
+    },
+    {
+      "start": "2026-12-20T18:00:00+09:00",
+      "end": "2026-12-21T11:00:00+09:00"
+    }
+  ]
+}
+```
+
+- 区間は `start <= now < end`。`start` / `end` は ISO 8601（`+09:00` 推奨）。
+- 重複する区間も指定できる。不正な項目は警告を出して読み飛ばす。
+- 上記設定では、12/14 19:00〜12/16 11:00（12/15 終日を含む）と
+  12/20 18:00〜12/21 11:00 が ON になる。12/21 11:00 の終了は月曜終日の
+  基本ルールより優先される。
+- 12/14 は基本ルールの月曜終日維持により、実際には 12/13 19:00 から ON のまま
+  12/16 11:00 まで継続する。
 
 ## 手動 API
 
@@ -80,7 +110,8 @@ server → client:
 | ファイル | 役割 |
 | --- | --- |
 | `packages/backend/src/nightMode/nightMode.ts` | ON/OFF、顔認識の保存・復元、新規接続端末への適用 |
-| `packages/backend/src/nightMode/nightModeSchedule.ts` | 19:00〜11:00 の自動スケジューラ |
+| `packages/backend/src/nightMode/nightModeSchedule.ts` | 19:00〜11:00 の自動スケジューラと日時指定区間 |
+| `config/nightModeOverrides.json` | 日時指定の追加 ON 区間 |
 | `packages/backend/src/socket/ioEmit.ts` | `blackModeEmit` / `masterMuteEmit` |
 | `packages/backend/src/socket/wsServer.ts` | 接続時の `applyNightModeToClient()` |
 | `packages/backend/src/app.ts` | `POST /api/nightmode` と起動時のスケジューラ開始 |

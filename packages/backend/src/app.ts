@@ -39,7 +39,10 @@ import {
   enableNightMode,
   isNightModeActive,
 } from "./nightMode/nightMode";
-import { startNightModeSchedule } from "./nightMode/nightModeSchedule";
+import {
+  loadNightModeOverrides,
+  startNightModeSchedule,
+} from "./nightMode/nightModeSchedule";
 
 // import { cors } from "cors";
 // const corsOptions = {
@@ -401,7 +404,17 @@ loadAllStates()
     // 前回プロセスの録画状態を復旧し、未処理のrecordIndexを再キューする。
     void faceMaskService.init();
     // 起動時点で夜間ウィンドウ内なら即 ON。以降 1 分ごとに境界を判定する。
-    startNightModeSchedule();
+    // 日時指定の追加 ON 区間は config/nightModeOverrides.json から読み込む。
+    startNightModeSchedule(
+      loadNightModeOverrides(
+        path.resolve(
+          __dirname,
+          "../../..",
+          "config",
+          "nightModeOverrides.json"
+        )
+      )
+    );
   })
   .catch((err) => {
     console.error("Redis init error:", err);

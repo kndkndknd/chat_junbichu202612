@@ -1,9 +1,19 @@
 // ナイトモードの自動スケジューラ。
-// 月曜以外の毎日 19:00 に enableNightMode()、翌 11:00 に disableNightMode() を実行する。
-// 月曜は enable/disable とも発火しない。
-// 1 分ごとに現在時刻を判定し、ウィンドウ境界で 1 回だけ enable/disable を
-// 発火させる（tick 取りこぼしや再起動に強い）。
+// 基本ルール: 毎日 19:00 に enableNightMode()、翌 11:00 に disableNightMode() を実行する。
+// 月曜は enable/disable とも発火しない。これにより日曜 19:00 の ON は月曜中ずっと
+// 維持され、火曜 11:00 で初めて OFF になる（= 日曜19時〜火曜11時が ON）。
+// 追加ルール: config/nightModeOverrides.json に列挙した日時区間を ON として扱う。
+// 区間の終了時刻では、基本ルールが ON を維持していても強制的に OFF にする。
+// 1 分ごとに現在時刻を判定し、境界で 1 回だけ enable/disable を発火させる
+// （tick 取りこぼしや再起動に強い）。
+import * as fs from "fs";
 import { disableNightMode, enableNightMode } from "./nightMode";
+
+// 日時指定の追加 ON 区間。start 以上 end 未満を ON とする（epoch ms）。
+export type NightModeOverride = {
+  start: number;
+  end: number;
+};
 
 // ナイトモードの ON ウィンドウ: 19:00 以降、または 11:00 より前（深夜をまたぐ）。
 export const isNightWindow = (now: Date): boolean => {
@@ -13,19 +23,110 @@ export const isNightWindow = (now: Date): boolean => {
   return minutes >= start || minutes < end;
 };
 
-// スケジュールを実行する曜日か。月曜(getDay()===1)は実行しない。
+// 基本ルールの境界を発火する曜日か。月曜(getDay()===1)は発火しない。
 export const isScheduleActiveDay = (now: Date): boolean => now.getDay() !== 1;
+
+const isMonday = (now: Date): boolean => now.getDay() === 1;
+
+const isInOverride = (
+  nowMs: number,
+  overrides: NightModeOverride[]
+): boolean => overrides.some((o) => nowMs >= o.start && nowMs < o.end);
+
+// 基本ルールで ON が継続している区間の開始時刻。月曜と火曜午前は、月曜19:00の
+// ウィンドウがスキップされるため日曜19:00まで遡る。
+const getBaseOnStart = (now: Date): number | null => {
+  const day = now.getDay();
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  const at = (date: Date, hour: number): number => {
+    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+
+  if (day === 1) {
+    const sunday = new Date(now);
+    sunday.setDate(sunday.getDate() - 1);
+    return at(sunday, 19);
+  }
+  // 火曜午前は、月曜19:00からではなく日曜19:00からの継続区間に入る。
+  if (day === 2 && minutes < 11 * 60) {
+    const sunday = new Date(now);
+    sunday.setDate(sunday.getDate() - 2);
+    return at(sunday, 19);
+  }
+  if (minutes < 11 * 60) {
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    return at(yesterday, 19);
+  }
+  if (minutes >= 19 * 60) {
+    return at(now, 19);
+  }
+  return null;
+};
+
+const getLatestOverrideEnd = (
+  nowMs: number,
+  overrides: NightModeOverride[]
+): number | null => {
+  let latest: number | null = null;
+  for (const o of overrides) {
+    if (o.end <= nowMs && (latest === null || o.end > latest)) {
+      latest = o.end;
+    }
+  }
+  return latest;
+};
+
+// 日時指定区間の終了後か。基本ルールが月曜終日の ON を維持する場合でも、
+// 指定区間の終了時刻を優先して OFF にするための判定。
+const isAfterOverrideEnd = (
+  now: Date,
+  overrides: NightModeOverride[]
+): boolean => {
+  const baseOnStart = getBaseOnStart(now);
+  if (baseOnStart === null) return false;
+  const latestEnd = getLatestOverrideEnd(now.getTime(), overrides);
+  return latestEnd !== null && latestEnd > baseOnStart;
+};
+
+// 起動時の初期状態。日時指定区間内なら ON、区間終了後は基本ルールより優先して OFF。
+export const isNightModeScheduledAt = (
+  now: Date,
+  overrides: NightModeOverride[] = []
+): boolean => {
+  if (isInOverride(now.getTime(), overrides)) return true;
+  if (isAfterOverrideEnd(now, overrides)) return false;
+  if (isMonday(now)) return true; // 日曜19:00からの ON を月曜終日維持する。
+  return isNightWindow(now);
+};
 
 let scheduleTimer: NodeJS.Timeout | null = null;
 // 直近にスケジューラが意図しているナイトモードの状態。境界の検出に使う。
 let scheduledNightOn = false;
+// startNightModeSchedule() で読み込んだ日時指定区間。
+let scheduleOverrides: NightModeOverride[] = [];
 
-// 1 tick 分の判定。ウィンドウへ入った/出た境界でだけ enable/disable を発火する。
-// 月曜は境界を発火させず状態を据え置く。これにより日曜 19:00 の ON は月曜中ずっと
-// 維持され、火曜 11:00（火曜は稼働日）で初めて OFF になる（= 日曜19時〜火曜11時が ON）。
-export const tickNightModeSchedule = (now: Date): void => {
-  if (!isScheduleActiveDay(now)) return;
-  const shouldBeOn = isNightWindow(now);
+// 1 tick 分の判定。境界でだけ enable/disable を発火する。
+// 月曜は日時指定区間の開始/終了がない限り状態を据え置く。
+export const tickNightModeSchedule = (
+  now: Date,
+  overrides: NightModeOverride[] = scheduleOverrides
+): void => {
+  const inOverride = isInOverride(now.getTime(), overrides);
+  const afterOverrideEnd = isAfterOverrideEnd(now, overrides);
+
+  // 月曜は基本ルールの境界を発火しない。指定区間の境界だけを反映する。
+  if (isMonday(now) && !inOverride && !afterOverrideEnd) return;
+
+  let shouldBeOn = isNightWindow(now);
+  if (inOverride) {
+    shouldBeOn = true;
+  } else if (afterOverrideEnd) {
+    shouldBeOn = false;
+  }
+
   if (shouldBeOn && !scheduledNightOn) {
     enableNightMode();
     scheduledNightOn = true;
@@ -35,17 +136,84 @@ export const tickNightModeSchedule = (now: Date): void => {
   }
 };
 
-export const startNightModeSchedule = (): void => {
-  if (scheduleTimer !== null) return;
+// config/nightModeOverrides.json を読み込む。壊れた項目は警告して読み飛ばす。
+export const loadNightModeOverrides = (
+  configPath: string
+): NightModeOverride[] => {
+  try {
+    if (!fs.existsSync(configPath)) {
+      console.log("[nightModeSchedule] overrides file not found:", configPath);
+      return [];
+    }
+    const raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    const overrides = parseNightModeOverrides(raw);
+    console.log(
+      "[nightModeSchedule] loaded overrides:",
+      overrides.length,
+      overrides.map(
+        (o) =>
+          `${new Date(o.start).toISOString()} - ${new Date(o.end).toISOString()}`
+      )
+    );
+    return overrides;
+  } catch (error) {
+    console.log("[nightModeSchedule] failed to load overrides:", error);
+    return [];
+  }
+};
 
-  // 起動時、月曜は終日 ON（日曜夜〜火曜朝の継続中）、それ以外はウィンドウ
-  // (19:00-翌11:00) 内ならナイトモードに入れる。ウィンドウ外（かつ月曜以外）なら
-  // 何もしない（通常運用を妨げない）。
+// { "overrides": [{ "start": ISO8601, "end": ISO8601 }] } を検証して数値区間へ変換する。
+export const parseNightModeOverrides = (raw: unknown): NightModeOverride[] => {
+  const entries = Array.isArray(raw)
+    ? raw
+    : raw &&
+      typeof raw === "object" &&
+      Array.isArray((raw as { overrides?: unknown }).overrides)
+    ? (raw as { overrides: unknown[] }).overrides
+    : null;
+
+  if (entries === null) {
+    console.log(
+      "[nightModeSchedule] overrides must be an array or { overrides: [...] }"
+    );
+    return [];
+  }
+
+  const result: NightModeOverride[] = [];
+  entries.forEach((entry, index) => {
+    const e = entry as { start?: unknown; end?: unknown } | null;
+    const startRaw = e?.start;
+    const endRaw = e?.end;
+    const start = typeof startRaw === "string" ? Date.parse(startRaw) : NaN;
+    const end = typeof endRaw === "string" ? Date.parse(endRaw) : NaN;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      console.log(
+        `[nightModeSchedule] skip invalid override #${index}:`,
+        entry
+      );
+      return;
+    }
+    result.push({ start, end });
+  });
+  result.sort((a, b) => a.start - b.start);
+  return result;
+};
+
+export const startNightModeSchedule = (
+  overrides: NightModeOverride[] = []
+): void => {
+  if (scheduleTimer !== null) return;
+  scheduleOverrides = overrides;
+
+  // 起動時点で日時指定区間内、夜間ウィンドウ内（または月曜）なら即 ON。
+  // 指定区間の終了後は、月曜終日でも OFF のままにする。
   const startNow = new Date();
-  scheduledNightOn = !isScheduleActiveDay(startNow) || isNightWindow(startNow);
+  scheduledNightOn = isNightModeScheduledAt(startNow, scheduleOverrides);
   console.log(
     "[nightModeSchedule] start, initial nightOn =",
-    scheduledNightOn
+    scheduledNightOn,
+    "overrides =",
+    scheduleOverrides.length
   );
   if (scheduledNightOn) {
     enableNightMode();
