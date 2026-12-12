@@ -1,4 +1,5 @@
 import type { FaceMaskConfig } from "./config";
+import type { FaceMaskBackfillBatchResult } from "./backfill";
 import type { FaceMaskStatusRepository } from "./statusRepository";
 import type { FaceMaskSidecarClient } from "./sidecarClient";
 import type {
@@ -12,6 +13,13 @@ const JPEG_PREFIX = "data:image/jpeg;base64,";
 const LOG_PREFIX = "[faceMask]";
 
 type Timer = ReturnType<typeof setTimeout>;
+
+export type FaceMaskBackfillRunner = {
+  runBatch(options: {
+    limit: number;
+    shouldPause: () => boolean;
+  }): Promise<FaceMaskBackfillBatchResult>;
+};
 
 export type FaceMaskServiceDependencies = {
   config: FaceMaskConfig;
@@ -31,6 +39,7 @@ export type FaceMaskServiceDependencies = {
     video: string,
     faceMaskStatus: "masked" | "no_face" | "failed",
   ) => Promise<"updated" | "missing" | "conflict">;
+  backfill?: FaceMaskBackfillRunner;
   health?: () => Promise<boolean>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => Timer;
@@ -79,6 +88,7 @@ export class FaceMaskService {
   private readonly sidecar: FaceMaskServiceDependencies["sidecar"];
   private readonly getEntries: FaceMaskServiceDependencies["getEntries"];
   private readonly updateVideo: FaceMaskServiceDependencies["updateVideo"];
+  private readonly backfill?: FaceMaskBackfillRunner;
   private readonly healthProbe: () => Promise<boolean>;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => Timer;
@@ -90,6 +100,7 @@ export class FaceMaskService {
   private readonly retryTerminal = new Set<number>();
   private active = false;
   private initialized = false;
+  private backfillDone = false;
 
   constructor(dependencies: FaceMaskServiceDependencies) {
     this.config = dependencies.config;
@@ -97,6 +108,7 @@ export class FaceMaskService {
     this.sidecar = dependencies.sidecar;
     this.getEntries = dependencies.getEntries;
     this.updateVideo = dependencies.updateVideo;
+    this.backfill = dependencies.backfill;
     this.healthProbe = dependencies.health ?? (async () => true);
     this.now = dependencies.now ?? Date.now;
     this.setTimer = dependencies.setTimer ?? defaultSetTimer;
@@ -123,8 +135,9 @@ export class FaceMaskService {
   async init(): Promise<void> {
     if (!this.config.enabled || this.initialized) return;
     this.initialized = true;
+    let healthy = false;
     try {
-      const healthy = await this.health();
+      healthy = await this.health();
       if (!healthy) {
         console.warn(
           `${LOG_PREFIX} sidecar health check failed; jobs will retry until FACE_MASK_MAX_WAIT_MS`,
@@ -138,6 +151,7 @@ export class FaceMaskService {
       for (const status of stored) {
         this.statuses.set(status.recordIndex, status);
       }
+      await this.pruneStatuses();
       for (const status of stored) {
         if (
           status.status === "recording" ||
@@ -149,6 +163,12 @@ export class FaceMaskService {
           this.statuses.set(status.recordIndex, status);
           this.enqueueInMemory(status.recordIndex);
         }
+      }
+      if (!healthy && this.config.backfillEnabled) {
+        this.backfillDone = true;
+        console.warn(
+          `${LOG_PREFIX} startup backfill skipped: sidecar is not healthy`,
+        );
       }
       void this.processNext();
     } catch (error) {
@@ -302,14 +322,79 @@ export class FaceMaskService {
     if (this.active) return;
     this.active = true;
     try {
-      while (this.queue.length > 0) {
+      while (true) {
         const recordIndex = this.queue.shift();
-        if (recordIndex === undefined) break;
-        await this.process(recordIndex);
+        if (recordIndex !== undefined) {
+          await this.process(recordIndex);
+          continue;
+        }
+        if (!this.shouldRunBackfill()) break;
+        try {
+          const result = await this.backfill!.runBatch({
+            limit: this.config.backfillBatch,
+            shouldPause: () => this.queue.length > 0,
+          });
+          if (result.error) {
+            console.error(`${LOG_PREFIX} backfill stopped: ${result.error}`);
+            this.backfillDone = true;
+            continue;
+          }
+          if (result.processed === 0 && !result.paused) {
+            this.backfillDone = true;
+            continue;
+          }
+          console.log(
+            `${LOG_PREFIX} backfill batch processed=${result.processed} masked=${result.masked} noFace=${result.noFace} failed=${result.failed}${result.paused ? " paused" : ""}`,
+          );
+          // paused の場合はキューを優先するためループ先頭へ戻る。
+        } catch (error) {
+          console.error(`${LOG_PREFIX} backfill failed`, error);
+          this.backfillDone = true;
+        }
       }
     } finally {
       this.active = false;
     }
+  }
+
+  private shouldRunBackfill(): boolean {
+    return (
+      this.config.backfillEnabled &&
+      !this.backfillDone &&
+      this.backfill !== undefined
+    );
+  }
+
+  private async pruneStatuses(): Promise<void> {
+    const retention = this.config.statusRetention;
+    if (!Number.isFinite(retention) || retention <= 0) return;
+    const terminal = [...this.statuses.values()]
+      .filter((status) => isTerminalStatus(status.status))
+      .sort((a, b) => b.recordIndex - a.recordIndex);
+    if (terminal.length <= retention) return;
+
+    const keep = new Set(
+      terminal.slice(0, retention).map((status) => status.recordIndex),
+    );
+    const removals: number[] = [];
+    for (const status of terminal) {
+      if (keep.has(status.recordIndex)) continue;
+      this.statuses.delete(status.recordIndex);
+      this.clearStatusTimer(status.recordIndex);
+      removals.push(status.recordIndex);
+    }
+    await Promise.all(
+      removals.map(async (recordIndex) => {
+        try {
+          await this.statusRepository.remove(recordIndex);
+        } catch (error) {
+          console.error(
+            `${LOG_PREFIX} failed to remove old status ${recordIndex}`,
+            error,
+          );
+        }
+      }),
+    );
   }
 
   private async process(recordIndex: number): Promise<void> {
@@ -346,6 +431,7 @@ export class FaceMaskService {
       current.status = "ready";
       current.updatedAt = this.now();
       await this.persist(current);
+      await this.pruneStatuses();
       return;
     }
 
@@ -382,7 +468,11 @@ export class FaceMaskService {
 
         // 古い録画は faceRotation がない。0度で顔が取れない場合だけ
         // 90/270を試す。顔数だけで最初から選ぶと誤検出するため。
-        if (result.facesDetected === 0 && metadataRotation === undefined) {
+        if (
+          this.config.rotationAuto &&
+          result.facesDetected === 0 &&
+          metadataRotation === undefined
+        ) {
           for (const candidate of [90, 270] as const) {
             const detected = await this.maskOne(
               video,
@@ -469,6 +559,7 @@ export class FaceMaskService {
     }
     current.updatedAt = this.now();
     await this.persist(current);
+    await this.pruneStatuses();
   }
 
   private async markFailed(item: RecordStreamEntry): Promise<void> {

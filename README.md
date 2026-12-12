@@ -46,14 +46,24 @@ pnpm workspace（`packages/*`）です。
 | `REMOVE_FACE_CONCURRENCY` | `1` | 同時に起動するSwiftプロセス数。 |
 | `FACE_MASK_ENABLED` | `false` | RECORD画像のLinux向け白抜きを有効化。 |
 | `FACE_MASK_SIDECAR_URL` | `http://127.0.0.1:8091` | face-mask sidecarのURL。 |
+| `FACE_MASK_SIDECAR_TOKEN` | 未設定 | sidecarとの共有トークン（backendとsidecarの両方に設定）。 |
 | `FACE_MASK_API_TOKEN` | 未設定 | 状態確認APIのBearerトークン。未設定ならAPI無効。 |
+| `FACE_MASK_TIMEOUT_MS` | `10000` | 1画像あたりのsidecarタイムアウト。 |
 | `FACE_MASK_SETTLE_MS` | `3000` | 録画終了後のデバウンス。 |
 | `FACE_MASK_MAX_WAIT_MS` | `3600000` | sidecar停止時にfail-openするまでの時間（60分）。 |
-| `FACE_MASK_MIN_CONFIDENCE` | `0.5` | sidecarの顔検出最低信頼度。 |
-| `FACE_MASK_MAX_FACES` | `8` | sidecarの1画像あたり最大顔数。 |
+| `FACE_MASK_RETRY_DELAY_MS` | `30000` | sidecar失敗時の再試行間隔。 |
+| `FACE_MASK_JPEG_QUALITY` | `90` | 白抜き後のJPEG品質。 |
+| `FACE_MASK_STATUS_RETENTION` | `200` | Redisに残す処理済み状態数。古いterminal状態を削除。 |
+| `FACE_MASK_ROTATION_AUTO` | `true` | 古い録画の回転（90/270度）を自動判定する。 |
+| `FACE_MASK_BACKFILL_ENABLED` | `false` | 起動時にMongoDBの未処理RECORDを低優先度でバックフィル。 |
+| `FACE_MASK_BACKFILL_BATCH` | `100` | 起動時バックフィルの1バッチ件数。 |
+| `FACE_MASK_MIN_CONFIDENCE` | `0.5` | sidecarの顔検出最低信頼度（sidecar環境変数）。 |
+| `FACE_MASK_MAX_FACES` | `8` | sidecarの1画像あたり最大顔数（sidecar環境変数）。 |
 | `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量。 |
 | `PLAYBACK_MAX_CHUNKS` | `3000` | Redis に保持する PLAYBACK チャンク上限。古いものからLTRIM。 |
 | `WEBRTC_FACE_DETECT_AUTO_ANSWER` | `false` | `true` のときだけ顔認識由来の通話を自動応答。既定は承諾UI必須。 |
+
+`FACE_MASK_MIN_CONFIDENCE` / `FACE_MASK_MAX_FACES` / `FACE_MASK_SIDECAR_TOKEN` は sidecar コンテナにも渡す必要があります。Docker Compose は `docker/.env` を読むため、リポジトリ直下の `.env` とは別に設定してください。`FACE_MASK_SIDECAR_TOKEN` は backend と sidecar の両方に同じ値を設定します。
 
 画像モードはmacOS専用です。SwiftとNode.jsを同一Macで動かし、`REMOVE_FACE_BIN` にビルド済みバイナリを指定します。詳細は [document/removeFaceImageMode.md](./document/removeFaceImageMode.md) を参照してください。
 RECORD画像（PLAYBACK）のLinux向け白抜きは `services/face-mask` のsidecarとバックエンド連携まで実装済みです。`FACE_MASK_ENABLED=true` とsidecarの起動が必要です。詳細は [document/recordFaceMask.md](./document/recordFaceMask.md) を参照してください。
@@ -70,8 +80,20 @@ LinuxのRECORD白抜きを使う場合は、sidecarを起動して次を設定�
 FACE_MASK_ENABLED=true
 FACE_MASK_SIDECAR_URL=http://127.0.0.1:8091
 FACE_MASK_API_TOKEN=change-me
-FACE_MASK_MIN_CONFIDENCE=0.5
+FACE_MASK_ROTATION_AUTO=true
+FACE_MASK_STATUS_RETENTION=200
 FACE_MASK_UPPER_ARCH_INSET=0.20
+# 起動時バックフィルを使う場合
+# FACE_MASK_BACKFILL_ENABLED=true
+# FACE_MASK_BACKFILL_BATCH=100
+```
+
+sidecar固有の設定は `docker/.env` に置く。
+
+```dotenv
+FACE_MASK_MIN_CONFIDENCE=0.5
+FACE_MASK_MAX_FACES=8
+# FACE_MASK_SIDECAR_TOKEN=change-me
 ```
 
 ```bash

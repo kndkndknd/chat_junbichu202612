@@ -1,6 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import type { FaceMaskConfig } from "../../src/faceMask/config";
-import { FaceMaskService } from "../../src/faceMask/service";
+import {
+  FaceMaskService,
+  type FaceMaskBackfillRunner,
+} from "../../src/faceMask/service";
+import type { FaceMaskRecordStatus } from "../../src/faceMask/types";
 import type { RecordStreamEntry } from "../../src/redis/streamsRedis";
 
 const JPEG = "data:image/jpeg;base64,AAAA";
@@ -18,6 +22,10 @@ const makeConfig = (
   retryDelayMs: 10,
   jpegQuality: 90,
   upperArchInset: 0.2,
+  statusRetention: 200,
+  rotationAuto: true,
+  backfillEnabled: false,
+  backfillBatch: 100,
   ...overrides,
 });
 
@@ -43,12 +51,28 @@ const makeEntry = (
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const makeStatus = (
+  recordIndex: number,
+  status: FaceMaskRecordStatus["status"],
+): FaceMaskRecordStatus => ({
+  recordIndex,
+  status,
+  total: 30,
+  processed: 30,
+  masked: 30,
+  noFace: 0,
+  failedCount: 0,
+});
+
 const makeService = (
   options: {
     config?: Partial<FaceMaskConfig>;
     entries?: RecordStreamEntry[];
+    statuses?: FaceMaskRecordStatus[];
     mask?: ReturnType<typeof vi.fn>;
     updateVideo?: ReturnType<typeof vi.fn>;
+    backfill?: FaceMaskBackfillRunner;
+    health?: () => Promise<boolean>;
   } = {},
 ) => {
   const sidecarMask =
@@ -63,7 +87,7 @@ const makeService = (
   const updateVideo =
     options.updateVideo ?? vi.fn(async () => "updated" as const);
   const statusRepository = {
-    loadAll: vi.fn(async () => []),
+    loadAll: vi.fn(async () => options.statuses ?? []),
     save: vi.fn(async () => undefined),
     remove: vi.fn(async () => undefined),
   };
@@ -73,6 +97,8 @@ const makeService = (
     sidecar: { mask: sidecarMask },
     getEntries: vi.fn(async () => options.entries ?? [makeEntry()]),
     updateVideo,
+    backfill: options.backfill,
+    health: options.health,
   });
   return { service, sidecarMask, updateVideo, statusRepository };
 };
@@ -199,5 +225,95 @@ describe("FaceMaskService", () => {
     );
     expect(service.getStatus(1)?.status).toBe("failed");
     expect(service.isBlocked(1)).toBe(false);
+  });
+
+  test("FACE_MASK_ROTATION_AUTO=false のときは90/270を試さない", async () => {
+    const mask = vi.fn(async () => ({
+      facesDetected: 0,
+      masked: false,
+      rotationUsed: 0,
+      processingMs: 1,
+    }));
+    const { service } = makeService({
+      config: { rotationAuto: false },
+      entries: [makeEntry({ faceRotation: undefined })],
+      mask,
+    });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(30);
+
+    expect(mask).toHaveBeenCalledTimes(1);
+    expect(service.getStatus(1)?.noFace).toBe(1);
+  });
+
+  test("保持件数を超えた古いterminal状態を起動時に削除する", async () => {
+    const statuses = [1, 2, 3, 4].map((index) =>
+      makeStatus(index, "ready"),
+    );
+    const { service, statusRepository } = makeService({
+      config: { statusRetention: 2 },
+      statuses,
+    });
+
+    await service.init();
+    await wait(20);
+
+    expect(statusRepository.remove).toHaveBeenCalledWith(1);
+    expect(statusRepository.remove).toHaveBeenCalledWith(2);
+    expect(service.getStatus(1)).toBeNull();
+    expect(service.getStatus(2)).toBeNull();
+    expect(service.getStatus(3)?.status).toBe("ready");
+    expect(service.getStatus(4)?.status).toBe("ready");
+  });
+
+  test("起動時バックフィルをキューが空のときに実行する", async () => {
+    const backfill: FaceMaskBackfillRunner = {
+      runBatch: vi
+        .fn()
+        .mockResolvedValueOnce({
+          processed: 1,
+          masked: 1,
+          noFace: 0,
+          failed: 0,
+          paused: false,
+        })
+        .mockResolvedValueOnce({
+          processed: 0,
+          masked: 0,
+          noFace: 0,
+          failed: 0,
+          paused: false,
+        }),
+    };
+    const { service } = makeService({
+      config: { backfillEnabled: true, backfillBatch: 5 },
+      backfill,
+    });
+
+    await service.init();
+    await wait(20);
+
+    expect(backfill.runBatch).toHaveBeenCalledTimes(2);
+    expect(backfill.runBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 5 }),
+    );
+  });
+
+  test("sidecarが不健康なときは起動時バックフィルを実行しない", async () => {
+    const backfill: FaceMaskBackfillRunner = {
+      runBatch: vi.fn(),
+    };
+    const { service } = makeService({
+      config: { backfillEnabled: true },
+      backfill,
+      health: async () => false,
+    });
+
+    await service.init();
+    await wait(20);
+
+    expect(backfill.runBatch).not.toHaveBeenCalled();
   });
 });

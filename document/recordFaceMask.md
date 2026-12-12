@@ -258,8 +258,9 @@ facemask:PLAYBACK:status   (hash)
 - 状態はRedisに置くが、再生判定はNode内のメモリキャッシュを使う。
   Redis更新時にキャッシュも更新する。
 - `facemask:PLAYBACK:status` 自体は永続化されるため、再起動時に読み直す。
-- 古いindexの状態は、`PLAYBACK_MAX_CHUNKS` を超えて再生対象から外れた時点で
-  定期削除する。残す件数は `FACE_MASK_STATUS_RETENTION` で設定する。
+- terminal（`ready` / `failed`）状態は、起動時と処理完了時にrecordIndexの
+  新しい順に `FACE_MASK_STATUS_RETENTION` 件まで残し、それ以外をRedisから
+  削除する。処理中の状態は保持する。
 
 ### 5.3 状態遷移
 
@@ -795,10 +796,12 @@ pnpm -F backend exec tsx scripts/faceMaskBackfill.ts --apply
 
 - 手動CLI（最初の検証・一括処理）
 - バックエンド起動時の低優先度バックフィル
-  （`FACE_MASK_BACKFILL_ENABLED=true`）
+  （`FACE_MASK_BACKFILL_ENABLED=true`、`FACE_MASK_BACKFILL_BATCH` 件ずつ）
 - 定期実行（cron / systemd timer）
 
-新規RECORDの処理を優先し、バックフィルは空き時間に回す。
+起動時バックフィルはsidecarのhealth確認が成功したときだけ開始する。
+新規RECORDのキューがある間はバッチの途中でも停止し、キューを優先する。
+sidecarエラー時は未処理ドキュメントを変更せず、次回起動時に再試行する。
 まず `--dry-run` で実際の件数と `video` サイズを測る。
 
 ### 9.1 想定規模
@@ -922,29 +925,31 @@ face-mask:
 
 ## 11. 設定
 
-案:
+実装済み:
 
 | 変数 | 既定 | 内容 |
 | --- | --- | --- |
 | `FACE_MASK_ENABLED` | `false` | 機能全体の有効化 |
 | `FACE_MASK_SIDECAR_URL` | `http://127.0.0.1:8091` | sidecarのURL |
-| `FACE_MASK_SIDECAR_TOKEN` | 未設定 | 任意の共有トークン |
+| `FACE_MASK_SIDECAR_TOKEN` | 未設定 | 任意の共有トークン（backendとsidecarの両方） |
 | `FACE_MASK_API_TOKEN` | 未設定 | 状態確認APIのBearerトークン。未設定ならAPI無効 |
 | `FACE_MASK_TIMEOUT_MS` | `10000` | 1画像のタイムアウト |
 | `FACE_MASK_SETTLE_MS` | `3000` | 録画終了後のデバウンス |
 | `FACE_MASK_MAX_WAIT_MS` | `3600000` | sidecar停止時のfail-openまでの時間（60分） |
 | `FACE_MASK_RETRY_DELAY_MS` | `30000` | sidecar失敗時の再試行間隔 |
-| `FACE_MASK_MAX_FACES` | `8` | 1画像あたりの最大顔数 |
-| `FACE_MASK_MIN_CONFIDENCE` | `0.5` | 顔検出の最低信頼度 |
+| `FACE_MASK_MAX_FACES` | `8` | 1画像あたりの最大顔数（sidecar環境変数） |
+| `FACE_MASK_MIN_CONFIDENCE` | `0.5` | 顔検出の最低信頼度（sidecar環境変数） |
 | `FACE_MASK_JPEG_QUALITY` | `90` | 出力JPEG品質 |
 | `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量 |
 | `FACE_MASK_ROTATION_AUTO` | `true` | 過去データの回転自動判定 |
 | `FACE_MASK_BACKFILL_ENABLED` | `false` | 起動時バックフィル |
 | `FACE_MASK_BACKFILL_BATCH` | `100` | バックフィルのバッチ件数 |
-| `FACE_MASK_STATUS_RETENTION` | `200` | Redisに残す状態数 |
+| `FACE_MASK_STATUS_RETENTION` | `200` | Redisに残すterminal状態数 |
 
 既存の `REMOVE_FACE_*` はmacOSのSwift版用として残す。
 LinuxのRECORD白抜きは `FACE_MASK_*` を使う。
+`FACE_MASK_MAX_FACES` / `FACE_MASK_MIN_CONFIDENCE` / `FACE_MASK_SIDECAR_TOKEN` は
+sidecarコンテナ側にも設定する（Docker Composeは `docker/.env` を読む）。
 
 ---
 
