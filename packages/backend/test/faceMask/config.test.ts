@@ -7,6 +7,7 @@ describe("loadFaceMaskConfig", () => {
 
     expect(config.statusRetention).toBe(200);
     expect(config.rotationAuto).toBe(true);
+    expect(config.wireframeEnabled).toBe(false);
     expect(config.backfillEnabled).toBe(false);
     expect(config.backfillBatch).toBe(100);
   });
@@ -15,12 +16,14 @@ describe("loadFaceMaskConfig", () => {
     const config = loadFaceMaskConfig({
       FACE_MASK_STATUS_RETENTION: "50",
       FACE_MASK_ROTATION_AUTO: "false",
+      FACE_MASK_WIREFRAME_ENABLED: "true",
       FACE_MASK_BACKFILL_ENABLED: "true",
       FACE_MASK_BACKFILL_BATCH: "25",
     });
 
     expect(config.statusRetention).toBe(50);
     expect(config.rotationAuto).toBe(false);
+    expect(config.wireframeEnabled).toBe(true);
     expect(config.backfillEnabled).toBe(true);
     expect(config.backfillBatch).toBe(25);
   });

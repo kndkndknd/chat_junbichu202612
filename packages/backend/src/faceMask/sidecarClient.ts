@@ -66,6 +66,7 @@ export class FaceMaskSidecarClient {
           rotation: input.rotation,
           options: {
             detectOnly: input.detectOnly === true,
+            ...(input.wireframe === true ? { wireframe: true } : {}),
             ...(input.upperArchInset !== undefined
               ? { upperArchInset: input.upperArchInset }
               : {}),
@@ -131,7 +132,9 @@ export class FaceMaskSidecarClient {
       typeof result.masked !== "boolean" ||
       !isRotation(result.rotationUsed) ||
       !isFiniteNumber(result.processingMs) ||
-      result.processingMs < 0
+      result.processingMs < 0 ||
+      (result.wireframe !== undefined &&
+        typeof result.wireframe !== "boolean")
     ) {
       throw new FaceMaskSidecarError(
         "INVALID_RESPONSE",
@@ -162,6 +165,8 @@ export class FaceMaskSidecarClient {
       height: isFiniteNumber(image?.height) ? image.height : undefined,
       rotationUsed: result.rotationUsed,
       processingMs: result.processingMs,
+      wireframe:
+        typeof result.wireframe === "boolean" ? result.wireframe : undefined,
     };
   }
 }

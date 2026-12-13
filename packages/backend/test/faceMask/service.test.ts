@@ -23,6 +23,7 @@ const makeConfig = (
   retryDelayMs: 10,
   jpegQuality: 90,
   upperArchInset: 0.2,
+  wireframeEnabled: false,
   statusRetention: 200,
   rotationAuto: true,
   backfillEnabled: false,
@@ -133,6 +134,29 @@ describe("FaceMaskService", () => {
     expect(service.isBlocked(1)).toBe(false);
     expect(service.getStatus(1)?.status).toBe("ready");
     expect(service.getStatus(1)?.masked).toBe(1);
+  });
+
+  test("wireframeEnabled のとき sidecar に wireframe を渡す", async () => {
+    const mask = vi.fn(async () => ({
+      facesDetected: 1,
+      masked: true,
+      imageBase64: "CCCC",
+      rotationUsed: 0,
+      processingMs: 1,
+      wireframe: true,
+    }));
+    const { service } = makeService({
+      config: { wireframeEnabled: true },
+      mask,
+    });
+
+    await service.beginRecording(1);
+    await service.noteChunk(1);
+    await wait(30);
+
+    expect(mask).toHaveBeenCalledWith(
+      expect.objectContaining({ wireframe: true }),
+    );
   });
 
   test("顔0件は元動画を維持してno_faceでreadyにする", async () => {

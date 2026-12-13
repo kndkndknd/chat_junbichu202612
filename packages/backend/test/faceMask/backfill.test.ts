@@ -77,6 +77,37 @@ describe("runFaceMaskBackfillBatch", () => {
     expect(result).toMatchObject({ processed: 1, masked: 1, noFace: 0 });
   });
 
+  test("wireframe オプションを sidecar に渡す", async () => {
+    const { collection } = makeCollection([
+      {
+        _id: "doc-wireframe",
+        video: JPEG,
+        timestamp: 1000,
+        faceRotation: 0,
+      },
+    ]);
+    const mask = vi.fn(async (input: { rotation: number }) => ({
+      facesDetected: 1,
+      masked: true,
+      wireframe: true,
+      imageBase64: "BBBB",
+      rotationUsed: input.rotation,
+      processingMs: 1,
+    }));
+
+    await runFaceMaskBackfillBatch(collection, makeSidecar(mask), {
+      limit: 10,
+      rotationAuto: true,
+      upperArchInset: 0.2,
+      jpegQuality: 90,
+      wireframe: true,
+    });
+
+    expect(mask).toHaveBeenCalledWith(
+      expect.objectContaining({ wireframe: true }),
+    );
+  });
+
   test("古い録画は0度で顔が取れない場合だけ90/270を試す", async () => {
     const { collection, updateOne } = makeCollection([
       {

@@ -54,6 +54,106 @@ FACE_OVAL_INDICES: tuple[int, ...] = (
     109,
 )
 
+# iBUG-68 (face-api.js / FaceLandmarks68) の並びに対応する MediaPipe FaceMesh の
+# ランドマーク番号。複数指定は中点を使う。face-api.js の描画グループ
+# （顎・眉・鼻・目・口）と同じ順序になるように並べている。
+MEDIAPIPE_TO_68: tuple[tuple[int, ...], ...] = (
+    # 顎輪郭 (0-16)
+    (127,),
+    (234,),
+    (93,),
+    (132, 58),
+    (58, 172),
+    (136,),
+    (150,),
+    (176,),
+    (152,),
+    (400,),
+    (379,),
+    (365,),
+    (397, 288),
+    (288, 361),
+    (323,),
+    (454,),
+    (356,),
+    # 右眉 (17-21)
+    (70,),
+    (63,),
+    (105,),
+    (66,),
+    (107,),
+    # 左眉 (22-26)
+    (336,),
+    (296,),
+    (334,),
+    (293,),
+    (300,),
+    # 鼻筋と小鼻 (27-35)
+    (168, 6),
+    (197, 195),
+    (5,),
+    (4,),
+    (75,),
+    (97,),
+    (2,),
+    (326,),
+    (305,),
+    # 右目 (36-41)
+    (33,),
+    (160,),
+    (158,),
+    (133,),
+    (153,),
+    (144,),
+    # 左目 (42-47)
+    (362,),
+    (385,),
+    (387,),
+    (263,),
+    (373,),
+    (380,),
+    # 外唇 (48-59)
+    (61,),
+    (39,),
+    (37,),
+    (0,),
+    (267,),
+    (269,),
+    (291,),
+    (321,),
+    (314,),
+    (17,),
+    (84,),
+    (91,),
+    # 内唇 (60-67)
+    (78,),
+    (81,),
+    (13,),
+    (311,),
+    (308,),
+    (402,),
+    (14,),
+    (178,),
+)
+
+# face-api.js の DrawFaceLandmarks と同じ線のまとまり。
+# (開始, 終了, 閉じる) のインデックス範囲。
+WIREFRAME_GROUPS: tuple[tuple[int, int, bool], ...] = (
+    (0, 17, False),   # jaw outline
+    (17, 22, False),  # right eyebrow
+    (22, 27, False),  # left eyebrow
+    (27, 36, False),  # nose
+    (36, 42, True),   # right eye
+    (42, 48, True),   # left eye
+    (48, 68, True),   # mouth (outer + inner)
+)
+
+# face-api.js の既定色。OpenCV は BGR 順。
+WIREFRAME_LINE_COLOR = (255, 255, 0)  # RGB (0, 255, 255)
+WIREFRAME_POINT_COLOR = (255, 0, 255)  # RGB (255, 0, 255)
+WIREFRAME_LINE_WIDTH = 1
+WIREFRAME_POINT_RADIUS = 2
+
 VALID_ROTATIONS = (0, 90, 270)
 
 
@@ -151,3 +251,88 @@ def composite_white(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
     result = image.copy()
     result[mask > 0] = (255, 255, 255)
     return result
+
+
+def landmarks_68_from_mediapipe(
+    landmarks: Sequence[object],
+    width: int,
+    height: int,
+) -> list[tuple[int, int]] | None:
+    """Map MediaPipe FaceMesh landmarks to face-api.js style 68 points.
+
+    Returns None when the landmark set is too short to build all 68 points.
+    Multiple MediaPipe indices in one row are averaged (midpoint), matching
+    the common iBUG-68 correspondence.
+    """
+    if width <= 0 or height <= 0:
+        return None
+
+    points: list[tuple[int, int]] = []
+    count = len(landmarks)
+    for indices in MEDIAPIPE_TO_68:
+        if any(index >= count for index in indices):
+            return None
+        x = sum(float(landmarks[index].x) for index in indices) / len(indices)  # type: ignore[attr-defined]
+        y = sum(float(landmarks[index].y) for index in indices) / len(indices)  # type: ignore[attr-defined]
+        points.append((int(round(x * width)), int(round(y * height))))
+    return points
+
+
+def draw_face_wireframe(
+    image: np.ndarray,
+    landmarks: Sequence[object],
+    line_width: int = WIREFRAME_LINE_WIDTH,
+    point_radius: int = WIREFRAME_POINT_RADIUS,
+) -> bool:
+    """Draw face-api.js style landmarks on ``image`` in place.
+
+    The wireframe is intentionally not clipped to the white mask so that
+    eyebrows and the jaw outline remain visible.  Returns False when the
+    landmark set cannot be mapped to 68 points.
+    """
+    height, width = image.shape[:2]
+    points = landmarks_68_from_mediapipe(landmarks, width, height)
+    if points is None:
+        return False
+
+    thickness = max(1, int(line_width))
+    radius = max(0, int(point_radius))
+
+    for start, end, closed in WIREFRAME_GROUPS:
+        contour = points[start:end]
+        if len(contour) < 2:
+            continue
+        cv2.polylines(
+            image,
+            [np.asarray(contour, dtype=np.int32)],
+            isClosed=closed,
+            color=WIREFRAME_LINE_COLOR,
+            thickness=thickness,
+            lineType=cv2.LINE_AA,
+        )
+
+    if radius > 0:
+        for x, y in points:
+            cv2.circle(
+                image,
+                (x, y),
+                radius,
+                WIREFRAME_POINT_COLOR,
+                thickness=-1,
+                lineType=cv2.LINE_AA,
+            )
+    return True
+
+
+def draw_face_wireframes(
+    image: np.ndarray,
+    faces: Sequence[Sequence[object]],
+    line_width: int = WIREFRAME_LINE_WIDTH,
+    point_radius: int = WIREFRAME_POINT_RADIUS,
+) -> int:
+    """Draw wireframes for all faces.  Returns the number of drawn faces."""
+    drawn = 0
+    for landmarks in faces:
+        if draw_face_wireframe(image, landmarks, line_width, point_radius):
+            drawn += 1
+    return drawn

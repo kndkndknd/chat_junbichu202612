@@ -9,6 +9,7 @@ export type FaceMaskConfig = {
   retryDelayMs: number;
   jpegQuality: number;
   upperArchInset: number;
+  wireframeEnabled: boolean;
   statusRetention: number;
   rotationAuto: boolean;
   backfillEnabled: boolean;
@@ -55,6 +56,7 @@ export const loadFaceMaskConfig = (
     0.45,
     Math.max(0, parseNumber(env.FACE_MASK_UPPER_ARCH_INSET, 0.2)),
   ),
+  wireframeEnabled: parseBoolean(env.FACE_MASK_WIREFRAME_ENABLED, false),
   statusRetention: parsePositiveInteger(env.FACE_MASK_STATUS_RETENTION, 200),
   rotationAuto: parseBoolean(env.FACE_MASK_ROTATION_AUTO, true),
   backfillEnabled: parseBoolean(env.FACE_MASK_BACKFILL_ENABLED, false),

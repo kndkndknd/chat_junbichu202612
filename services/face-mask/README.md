@@ -11,6 +11,13 @@ MediaPipe Face Landmarkerで顔領域を検出して白で塗りつぶす。
 docker build -t face-mask-sidecar ./services/face-mask
 ```
 
+## Test
+
+```bash
+docker run --rm -v "$(pwd)/services/face-mask:/app" -w /app face-mask-sidecar \
+  python -m unittest discover -s test -v
+```
+
 ## Run
 
 ```bash
@@ -48,7 +55,8 @@ curl -s http://127.0.0.1:8091/v1/mask \
     "options": {
       "upperArchInset": 0.20,
       "jpegQuality": 90,
-      "detectOnly": false
+      "detectOnly": false,
+      "wireframe": true
     }
   }'
 ```
@@ -56,7 +64,11 @@ curl -s http://127.0.0.1:8091/v1/mask \
 - `rotation`: `0` / `90` / `270`。元画像に適用する時計回りの補正角。
 - 顔0件: `facesDetected: 0`, `masked: false`。`image` は返らない。
 - `detectOnly: true`: 白抜きせず顔数のみ返す。回転の自動判定用。
+- `wireframe: true`: 白抜き後に face-api.js 風の68点ワイヤーフレームを描く。
+  既定 `false`。線は水色、点はマゼンタ（face-api.js の既定色）。
+  眉毛・顎が隠れないよう、白マスク内側へのクリップは行わない。
 - 出力は元の向き・元の寸法のJPEG品質90（既定）。
+- `/health` の `wireframe: true` はワイヤーフレーム対応を示す。
 
 ## スパイク結果（2026-12-12）
 

@@ -31,6 +31,7 @@ export type FaceMaskSidecarResult = {
   height?: number;
   rotationUsed: FaceMaskRotation;
   processingMs: number;
+  wireframe?: boolean;
 };
 
 export type FaceMaskSidecarInput = {
@@ -40,4 +41,5 @@ export type FaceMaskSidecarInput = {
   detectOnly?: boolean;
   upperArchInset?: number;
   jpegQuality?: number;
+  wireframe?: boolean;
 };

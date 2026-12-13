@@ -7,6 +7,7 @@ or image persistence is performed.
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import threading
 from dataclasses import dataclass
@@ -19,10 +20,13 @@ import numpy as np
 from .geometry import (
     build_face_mask,
     composite_white,
+    draw_face_wireframes,
     inverse_rotation,
     normalize_rotation,
     rotate_image,
 )
+
+logger = logging.getLogger("face-mask")
 
 
 class MaskError(Exception):
@@ -39,6 +43,7 @@ class MaskOptions:
     expand_ratio: float = 0.02
     jpeg_quality: int = 90
     detect_only: bool = False
+    wireframe: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ class MaskResult:
     width: int
     height: int
     rotation_used: int
+    wireframe: bool = False
 
 
 class FaceMasker:
@@ -150,8 +156,22 @@ class FaceMasker:
                 rotation_used=rotation_used,
             )
 
-        mask_original = rotate_image(combined, inverse_rotation(rotation_used))
-        masked = composite_white(image, mask_original)
+        # 白抜きとワイヤーフレームを検出時の向きで合成し、最後に元の向きへ戻す。
+        # 90/270度の回転は cv2.rotate のため画素の再補間は発生しない。
+        masked = composite_white(upright, combined)
+        wireframe_applied = False
+        if opts.wireframe:
+            candidate = masked.copy()
+            try:
+                drawn = draw_face_wireframes(candidate, faces)
+                if drawn > 0:
+                    masked = candidate
+                    wireframe_applied = True
+            except Exception:  # noqa: BLE001
+                # ワイヤーフレームは装飾。描画失敗で白抜き自体を失敗させない。
+                logger.exception("wireframe drawing failed; returning plain mask")
+
+        masked = rotate_image(masked, inverse_rotation(rotation_used))
 
         quality = max(1, min(100, int(opts.jpeg_quality)))
         ok, encoded = cv2.imencode(
@@ -169,4 +189,5 @@ class FaceMasker:
             width=width,
             height=height,
             rotation_used=rotation_used,
+            wireframe=wireframe_applied,
         )

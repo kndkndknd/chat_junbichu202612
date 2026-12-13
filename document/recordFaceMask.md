@@ -568,7 +568,8 @@ Content-Type: application/json
     "upperArchInset": 0.20,
     "expandRatio": 0.02,
     "jpegQuality": 90,
-    "detectOnly": false
+    "detectOnly": false,
+    "wireframe": true
   }
 }
 ```
@@ -585,6 +586,7 @@ Content-Type: application/json
   "ok": true,
   "facesDetected": 2,
   "masked": true,
+  "wireframe": true,
   "image": {
     "mimeType": "image/jpeg",
     "base64": "...",
@@ -695,6 +697,25 @@ MediaPipe Face Landmarkerの478ランドマークから顔領域を作る。
   Mongoバックフィルは夜間などに回す。
 - BlazeFace short-rangeのため、遠くの小さな顔は見逃す可能性がある。
   必要ならタイル分割や別検出器を検討する。
+
+### 7.6 ワイヤーフレーム
+
+`FACE_MASK_WIREFRAME_ENABLED=true` のとき、白抜き後に face-api.js 風の
+68点ワイヤーフレームを描く。既定は `false`。
+
+- MediaPipe FaceMesh のランドマークを iBUG-68 相当へ写像し、
+  face-api.js の `FaceLandmarks68` と同じグループ（顎・眉・鼻・目・口）を描く。
+- 線色・点色は face-api.js の既定に合わせる。
+  - 線: RGB `(0, 255, 255)`、1px
+  - 点: RGB `(255, 0, 255)`、半径2px
+- 白抜きしたすべての顔に描く。クライアントの FACEDETECT 状態には依存しない。
+- 眉・顎が隠れないよう、白マスク内側へのクリップは行わない。
+- 描画は白抜き後の画像へ行い、最後に元の向きへ戻してJPEG化する。
+- 描画に失敗しても白抜き画像は返す（ワイヤーフレームは装飾として扱う）。
+- すでに白抜き済みの録画は元画像がないため、ワイヤーフレームを追加できない。
+  新規録画と、未処理のMongoバックフィルだけが対象になる。
+- sidecarの `/health` は `wireframe: true` を返し、レスポンスにも
+  `wireframe` を含める。Node側は要求したのに `false` のとき警告する。
 
 ---
 
@@ -993,6 +1014,7 @@ face-mask:
 | `FACE_MASK_MIN_CONFIDENCE` | `0.5` | 顔検出の最低信頼度（sidecar環境変数） |
 | `FACE_MASK_JPEG_QUALITY` | `90` | 出力JPEG品質（1〜100にclamp） |
 | `FACE_MASK_UPPER_ARCH_INSET` | `0.20` | 上部アーチの下げ量（0〜0.45にclamp） |
+| `FACE_MASK_WIREFRAME_ENABLED` | `false` | 白抜き後のface-api.js風68点ワイヤーフレーム |
 | `FACE_MASK_ROTATION_AUTO` | `true` | 過去データの回転自動判定 |
 | `FACE_MASK_BACKFILL_ENABLED` | `false` | 起動時バックフィル |
 | `FACE_MASK_BACKFILL_BATCH` | `100` | バックフィルのバッチ件数 |
@@ -1032,6 +1054,8 @@ sidecarコンテナ側にも設定する（Docker Composeは `docker/.env` を�
 - JPEG以外、壊れたJPEG、画素数超過。
 - 出力の向き・寸法が入力と一致する。
 - 白マスクが顔領域に掛かり、顔0件では画像を変更しない。
+- `wireframe: true` で白抜き後の全顔に68点が描かれ、`false` では描かれない。
+- `wireframe: true` でも眉・顎が白マスク外へはみ出して表示される。
 - 処理時間の計測。
 
 ### 12.3 提供サンプルの確認結果

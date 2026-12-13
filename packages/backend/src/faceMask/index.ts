@@ -43,6 +43,7 @@ const faceMaskBackfill: FaceMaskBackfillRunner = {
       rotationAuto: faceMaskConfig.rotationAuto,
       upperArchInset: faceMaskConfig.upperArchInset,
       jpegQuality: faceMaskConfig.jpegQuality,
+      wireframe: faceMaskConfig.wireframeEnabled,
     });
   },
 };
