@@ -65,7 +65,6 @@ SwiftとNode.jsは同一Mac上で動かす。`REMOVE_FACE_ENABLED` の既定値�
 
 - HTTPエンドポイントの認証・レート制限は Bearer トークンとIP単位の簡易制限で実装済み。
   より厳密な監査ログ・分散レート制限は残課題。
-- `chats` がFIFOで再生に消費される場合の安定した最新スナップショット
 - 本番バイナリの配置・署名・公証
 - 36MBのJSONレスポンスに対するnginx/クライアント側の上限確認
 
@@ -80,7 +79,7 @@ Swift の既存顔検出・白抜き処理に **静止画モード** を追加�
 | 項目 | 決定 |
 | --- | --- |
 | 入力元 | バックエンドが Redis に保存している Base64 JPEG を使う |
-| Redis の読み出し元 | `chats` リストの最新エントリの `video` フィールド |
+| Redis の読み出し元 | `chats:latest` キーの `video` フィールド（なければ `chats` リスト末尾） |
 | スナップショットの元 | ブラウザのWebカメラ映像を `toBase64()` でJPEG Data URL化したもの |
 | Node → Swift | 同一Mac上の子プロセス。HTTP通信にはしない |
 | Node → Swift の入力 | 標準入力の JSON。画像はBase64 |
@@ -118,18 +117,19 @@ Swift の既存顔検出・白抜き処理に **静止画モード** を追加�
 
 レスポンスが大きいことによるNodeのメモリ使用量、リバースプロキシのバッファリング、クライアント側のJSONパース負荷は別途制限する。
 
-### 2.2 `chats` の最新エントリを使う
+### 2.2 最新チャットフレームを使う
 
 現在のWebカメラJPEGは、フロントの `toBase64()` が生成し、`chats` リストへ `RPUSH` される。
+`chatsRedis.push()` は同じ内容を `chats:latest` キーにも保存する。
 
 - 保存形式: `buffStateType` のJSON
 - 画像フィールド: `video`
 - 値の形式: `data:image/jpeg;base64,...`
-- 最新エントリ: `LINDEX chats -1`
+- 最新エントリ: `chats:latest`（なければ `LINDEX chats -1` へフォールバック）
 
 Nodeは `video` からData URLプレフィックスを除去し、Base64部分だけをSwiftへ渡す。
 
-`chats` はFIFOで、`execChat()` が `LPOP chats` を行う。処理開始時に最新フレームが既に取り出されている場合は、`SNAPSHOT_NOT_FOUND` を返す。恒久的な最新スナップショットが必要になった場合は、専用キーへ保存する方式を追加する。
+`chats` はFIFOで、`execChat()` が `LPOP chats` を行う。`chats:latest` は push のたびに更新されるため、最新フレームが再生で消費されても `SNAPSHOT_NOT_FOUND` にはならない。`chats` を clear しても `chats:latest` は残し、`REDIS CLEAR` の `initRedis` だけが両方を削除する。
 
 ### 2.3 既存FACEDETECTとは分離する
 
@@ -159,11 +159,12 @@ Webカメラ
 Node.js バックエンド
   │
   ├─ chatsRedis.push()
-  │     └─ Redis: RPUSH chats <JSON { video: "data:image/jpeg;base64,..." }>
+  │     └─ Redis: RPUSH chats <JSON {...}>
+  │        Redis: SET chats:latest <JSON { video: "data:image/jpeg;base64,..." }>
   │
   └─ POST /api/face-mask
         │
-        ├─ Redis: LINDEX chats -1
+        ├─ Redis: GET chats:latest（なければ LINDEX chats -1）
         ├─ video から Data URL プレフィックスを除去
         │
         ▼
@@ -221,7 +222,7 @@ POST /api/face-mask
 
 ただし、v1では画像・Redisキー・出力先パス・バイナリパスをクライアントから受け取らない。
 
-- Redisキーはサーバー固定（`chats`）
+- Redisキーはサーバー固定（`chats:latest`、なければ `chats`）
 - Swiftバイナリパスは環境変数固定
 - 出力は常にJPEG
 
@@ -249,7 +250,7 @@ Content-Type: application/json; charset=utf-8
 ```
 
 - 顔が0件でも200を返す。`facesDetected: 0` とし、再エンコードしたJPEGを返す。
-- `snapshotTimestamp` は `chats` エントリの `timestamp`。
+- `snapshotTimestamp` は最新チャットエントリの `timestamp`。
 - `image.base64` はData URLプレフィックスを含まない。
 - `processingMs` はSwiftの処理時間。NodeのRedis読み出し・HTTP処理を含む総時間が必要なら `totalMs` を別途追加する。
 
@@ -269,7 +270,7 @@ Content-Type: application/json; charset=utf-8
 | HTTP | コード | 意味 |
 | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | リクエスト形式が不正 |
-| 409 | `SNAPSHOT_NOT_FOUND` | `chats` が空、または `video` がない |
+| 409 | `SNAPSHOT_NOT_FOUND` | `chats:latest` も `chats` も空、または `video` がない |
 | 413 | `SNAPSHOT_TOO_LARGE` | 画像Base64が上限超過 |
 | 422 | `SNAPSHOT_INVALID` | JPEG Data URLでない、画像が壊れている |
 | 503 | `SERVICE_DISABLED` | macOS以外、または機能が無効 |
@@ -318,21 +319,24 @@ app.post("/api/face-mask", async (req, res) => {
 
 ```ts
 async peekLatest(): Promise<buffStateType | null> {
+  const latest = await redis.get("chats:latest");
+  if (latest !== null) return deserializeChat(latest);
   const raw = await redis.lindex("chats", -1);
   return raw !== null ? deserializeChat(raw) : null;
 }
 ```
 
-- `RPUSH` されているため、`-1` が最新。
+- `chats:latest` は `push()` のたびに更新される。
+- `chats` は FIFO だが、`chats:latest` は再生で消費されない。
 - 取得しても `LPOP` しない。
+- `chats:latest` が無い旧データは `chats` 末尾へフォールバックする。
 - 既存の `get(index)` と同様に `deserializeChat` を使う。
-- `shift()` と競合する可能性はあるが、読み出した文字列はNode側で保持できる。
 
 ### 5.2 画像の検証
 
 Node側で行うこと:
 
-1. `chats` が空でないこと
+1. `chats:latest` または `chats` 末尾が空でないこと
 2. `video` が空でないこと
 3. `data:image/jpeg;base64,` で始まること
 4. Base64部分の長さが上限以下であること
@@ -351,13 +355,12 @@ Swiftの画像モードはData URLを受け付けない。Nodeが必ずプレフ
 
 ### 5.4 競合と信頼性
 
-`chats` は再生用のFIFOであり、最新フレームが `execChat()` に取り出されることがある。
+`chats` は再生用のFIFOだが、最新フレームは `chats:latest` に独立して保存する。
 
-- 取得時点で空なら409
-- 取得後に取り出されても、取得済みの文字列は処理できる
-- より確実な「最新スナップショット」が必要なら、カメラフレーム保存時に専用キー（例: `snapshot:latest`）へも書き込む方式を将来追加する
-
-v1では既存の `chats` を唯一の取得元とする。
+- 取得時点で `chats:latest` も `chats` も空なら409
+- `chats` が再生で消費されても `chats:latest` から取得できる
+- `chats` を clear しても `chats:latest` は残る
+- 旧バージョンのデータしかない場合は `chats` 末尾へフォールバックする
 
 ---
 
@@ -587,7 +590,7 @@ packages/backend/src/removeFaceImage/
   protocol.ts            # JSON型・エラーコード
   errors.ts              # RemoveFaceImageError
   spawnClient.ts         # 子プロセス起動・タイムアウト・出力検証
-  snapshotRepository.ts  # chatsの最新エントリ取得
+  snapshotRepository.ts  # chats:latest の取得
   index.ts               # maskImage() 公開API
 ```
 
@@ -891,7 +894,7 @@ REMOVE_FACE_BIN=/path/to/removeFace/.build/remove-faces
 
 Vitestで、実バイナリに依存しないテストを行う。
 
-- `chats` の最新エントリ取得
+- `chats:latest` の最新エントリ取得（なければ `chats` 末尾）
 - `chats` が空
 - `video` がない
 - JPEG Data URLでない
@@ -917,7 +920,7 @@ Vitestで、実バイナリに依存しないテストを行う。
 
 ### 12.4 受け入れ条件
 
-- `POST /api/face-mask` で `chats` の最新JPEGが白抜きされる
+- `POST /api/face-mask` で `chats:latest` の最新JPEGが白抜きされる
 - 顔0件でも200とJPEGが返る
 - Redisが空なら409
 - 既存FACEDETECTと動画処理に回帰がない
@@ -932,7 +935,7 @@ Vitestで、実バイナリに依存しないテストを行う。
 
 ### リスク
 
-- **`chats` のFIFO競合**: 最新フレームが再生で消費されると取得できない。恒久的な用途では専用キーが必要。
+- **`chats:latest` の鮮度**: push のたびに更新するため、新しいチャットフレームが来ない間は最後に保存されたフレームを返す。レスポンスの `snapshotTimestamp` で鮮度を確認する。
 - **レスポンスサイズ**: Base64 JPEGは元画像の約1.33倍。最大36MBのJSONをNode/nginx/クライアントが扱えるか確認が必要。
 - **プロセス起動コスト**: 1リクエスト1プロセス。頻繁な呼び出しでは常駐ワーカーが必要になる可能性。
 - **検出限界**: 極小顔・横顔・マスク着用は見逃す可能性。
@@ -944,7 +947,7 @@ Vitestで、実バイナリに依存しないテストを行う。
 
 1. 既存HTTPの認証・レート制限をどう適用するか（現状はサービス内の同時実行・待ち行列のみ）
 2. レスポンス最大36MBをクライアント・nginxが扱えるか
-3. `chats` のFIFO競合を許容するか、専用スナップショットキーを追加するか
+3. `chats:latest` の鮮度（新しいチャットフレームが来ない間は最後のフレームを返す）をどう扱うか
 4. バイナリの本番配置パスと署名方針
 5. `minConfidence` をHTTPから変更可能にするか（現状は既定0.45）
 6. 複数ファイルへのSwiftリファクタリングを行うか

@@ -317,6 +317,9 @@ export const chatsRedis = {
       timestamp: buffer.timestamp ?? now,
     });
     await redis.rpush("chats", entry);
+    // /api/face-mask の最新 Web カメラフレーム用に、キューの先頭/末尾とは
+    // 独立したキーにも保存する。chats を clear してもこのキーは残す。
+    await redis.set("chats:latest", entry);
   },
 
   async shift(): Promise<buffStateType | null> {
@@ -330,6 +333,8 @@ export const chatsRedis = {
   },
 
   async clear(): Promise<void> {
+    // 再生キューだけを消す。chats:latest は /api/face-mask の最新フレームとして
+    // 残し、REDIS CLEAR の initRedis でまとめて削除する。
     await redis.del("chats");
   },
 
@@ -340,7 +345,11 @@ export const chatsRedis = {
   },
 
   // 最新のチャットフレームをキューから取り出さずに取得する。
+  // キューが clear されていてもスナップショットを返せるよう、専用キーを優先し、
+  // 旧バージョンで保存されたデータのためにリスト末尾へフォールバックする。
   async peekLatest(): Promise<buffStateType | null> {
+    const latest = await redis.get("chats:latest");
+    if (latest) return deserializeChat(latest);
     const raw = await redis.lindex("chats", -1);
     if (!raw) return null;
     return deserializeChat(raw);

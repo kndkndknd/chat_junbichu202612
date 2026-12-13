@@ -18,9 +18,23 @@ const makeChat = (video: string, timestamp = 1234) => ({
 describe("chatsRedis.peekLatest", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(redis.get).mockResolvedValue(null);
+    vi.mocked(redis.lindex).mockResolvedValue(null);
   });
 
-  test("chats の末尾を画像データを消費せず取得する", async () => {
+  test("chats:latest があればリストより優先する", async () => {
+    vi.mocked(redis.get).mockResolvedValue(
+      JSON.stringify(makeChat(`${JPEG_DATA_URL_PREFIX}latest`)),
+    );
+
+    const latest = await chatsRedis.peekLatest();
+
+    expect(redis.get).toHaveBeenCalledWith("chats:latest");
+    expect(redis.lindex).not.toHaveBeenCalled();
+    expect(latest?.video).toBe(`${JPEG_DATA_URL_PREFIX}latest`);
+  });
+
+  test("chats:latest がなければ chats の末尾を画像データを消費せず取得する", async () => {
     vi.mocked(redis.lindex).mockResolvedValue(
       JSON.stringify(makeChat(`${JPEG_DATA_URL_PREFIX}abc`)),
     );

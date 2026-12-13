@@ -128,7 +128,7 @@ RECORDしたJPEGを顔検出し、顔と判定された領域を白で塗りつ�
 - `RemoveFaceImageService.status()` は `process.platform !== "darwin"` で
   `available: false` を返す。
 - `maskImage()` はSwiftの `remove-faces image --stdio` を子プロセスで起動する。
-- `POST /api/face-mask` は `chats` の最新1枚だけを対象にしている。
+- `POST /api/face-mask` は `chats:latest`（最新チャットフレーム）1枚だけを対象にしている。
 - Linuxでは `REMOVE_FACE_BIN` を設定しても動作しない。
 
 したがって、Linux向けの検出・白抜き処理を新設する必要がある。

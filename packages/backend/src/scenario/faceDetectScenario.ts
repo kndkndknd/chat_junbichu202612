@@ -106,11 +106,6 @@ const stopScenario = (): void => {
   } finally {
     // 顔認識から開始した通話だけを終了する（WEBRTC コマンド由来は維持）。
     endWebRtcCallIfOrigin("faceDetect", "guard");
-    // 停止後に古いチャットが再生されないよう、Redis の chats を空にする。
-    // 停止処理は同期のため、完了は待たずに失敗だけログへ残す。
-    void chatsRedis.clear().catch((error) => {
-      console.error("[faceDetectScenario] failed to clear chats:", error);
-    });
     for (const stream of GLITCH_STREAMS) {
       if (!releaseGlitch[stream]) continue;
       glitchState.glitch[stream] = false;
@@ -283,6 +278,14 @@ const startScenario = async (
   }
   activeClientId = detectedClientId;
   const generation = ++scenarioGeneration;
+
+  // 前回のシナリオで録画したチャットが次回の再生に混ざらないよう、
+  // 録画要求の前にキューを空にする。失敗してもシナリオは継続する。
+  try {
+    await chatsRedis.clear();
+  } catch (error) {
+    console.error("[faceDetectScenario] failed to clear chats:", error);
+  }
 
   // 通知が途絶えた場合に備え、セットアップの成否に依存させずタイマーを設置する。
   armSilenceTimer();

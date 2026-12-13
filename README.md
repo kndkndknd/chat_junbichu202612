@@ -284,7 +284,7 @@ pnpm install
 | GET | `/api/nightmode` | ナイトモードの現在状態と、日時指定区間の読み込み結果（`overrides`）を返す。 |
 | POST | `/api/clear-buffer` | Redis の streamBuffer をクリア（`body.stream` 省略時は `CHAT/EMPTY/KICK/SNARE/HAT` 以外）。 |
 | POST | `/api/parameter/reset` | パラメータを初期化（`body.targets` 省略時は全パラメータ。対象は `PORTAMENT/SAMPLERATE/GLITCH/GRID/QUANTIZE/RANDOM/VOICE/FILTER/GAIN/FADE/BPM/CLICKFREQ`。`VOICE` は `voiceLang` も `en-US` に戻す）。 |
-| POST | `/api/face-mask` | Redis `chats` の最新エントリの `video`（JPEG Data URL）をSwiftで白抜きし、JSONのBase64 JPEGで返す。リクエスト本文に画像は含めない。`REMOVE_FACE_ENABLED=true` / `REMOVE_FACE_BIN` / `REMOVE_FACE_TOKEN` が必要で、`Authorization: Bearer <token>` を要求する。 |
+| POST | `/api/face-mask` | Redis `chats:latest`（最新チャットフレーム）の `video`（JPEG Data URL）をSwiftで白抜きし、JSONのBase64 JPEGで返す。リクエスト本文に画像は含めない。`REMOVE_FACE_ENABLED=true` / `REMOVE_FACE_BIN` / `REMOVE_FACE_TOKEN` が必要で、`Authorization: Bearer <token>` を要求する。 |
 | GET | `/api/face-mask/health` | face-maskの有効状態とsidecar health。`FACE_MASK_API_TOKEN` のBearer認証が必要。 |
 | GET | `/api/face-mask/records` | RECORD白抜き状態の一覧。`FACE_MASK_API_TOKEN` のBearer認証が必要。 |
 | GET | `/api/face-mask/records/:recordIndex` | 指定 `recordIndex` の白抜き状態。 |

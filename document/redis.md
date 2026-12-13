@@ -85,6 +85,7 @@ redis.on("error", (err) => {
 | ストリームバッファ | `streams:<name>:buff` | list | `buffStateType` の JSON シリアライズを末尾追加 / 先頭取り出し |
 | ストリーム再生インデックス | `streams:<name>:index` | string (int) | 順次再生時の参照位置 |
 | チャットキュー | `chats` | list | CHAT 用バッファ FIFO |
+| 最新チャットフレーム | `chats:latest` | string (JSON) | `push` のたびに更新する最新フレーム。`/api/face-mask` 用 |
 | VIDEOBUFFER 録画 | `videoBuffer:<container>` | string (JSON + base64) | `VIDEOBUFFER` の直近録画。`getVideoBuffer()` が webm → ogg 優先で取得し、`INIT REDIS` で削除 |
 | カウンタ | `counters:<name>` | string (int) | `visitor` / `leave` / `faceDetect` などのインクリメンタル数値 |
 
@@ -229,10 +230,16 @@ CHAT ソースの `buffStateType` を `chats` キーの list に FIFO で保持�
 
 | メソッド | Redis コマンド | 概要 |
 |---------|----------------|------|
-| `push(buffer)` | `RPUSH chats` | timestamp が未設定なら `Date.now()` で補完してエンキュー |
+| `push(buffer)` | `RPUSH chats` + `SET chats:latest` | timestamp が未設定なら `Date.now()` で補完してエンキューし、最新フレームも保存 |
 | `shift()` | `LPOP chats` | 先頭を取り出してデシリアライズ |
 | `length()` | `LLEN chats` | 件数 |
 | `get(index)` | `LINDEX chats` | 指定位置を覗き見 (デキューはしない) |
+| `clear()` | `DEL chats` | 再生キューだけを削除。`chats:latest` は残す |
+| `peekLatest()` | `GET chats:latest` → `LINDEX chats -1` | 最新フレームを取得。専用キーがなければリスト末尾へフォールバック |
+
+`chats` は再生用の FIFO で、`shift()` により消費される。`chats:latest` は `push()` のたびに
+更新されるため、再生で消費された後や `clear()` 後でも `/api/face-mask` 用の最新フレームを
+取得できる。`chats:latest` を削除するのは `REDIS CLEAR`（`initRedis()`）だけ。
 
 シリアライズは `streamsRedis` と同じ形式 (`deserializeChat` は別関数だが内容は同じ base64 → ArrayBuffer 復元)。
 
@@ -310,13 +317,13 @@ cmdLogging("START");
 ```
 - `state:*` を全て読み込んで in-memory を上書き。
 - `streams:keys` に `PLAYBACK / TIMELAPSE / INTERNET / EMPTY` を登録、それぞれの index が未設定なら 0 を入れる。
-- バッファ本体 (`streams:<name>:buff`) や `chats` は **削除されない**。前回プロセスの残骸が残り得る。
+- バッファ本体 (`streams:<name>:buff`) や `chats` / `chats:latest` は **削除されない**。前回プロセスの残骸が残り得る。
 
 ### REDIS CLEAR コマンド (`src/redis/initRedis.ts`)
 コマンドラインから `REDIS CLEAR` を入力すると `splitSpace` 経由で `initRedis()` を呼ぶ。
 
 1. `streamsRedis.getAllKeys()` で取得した全ストリームに対し `clear(key)` + `setIndex(key, 0)`。
-2. `redis.del("chats")` でチャットキューを空にする。
+2. `redis.del("chats", "chats:latest")` でチャットキューと最新スナップショットを空にする。
 3. `currentState` の RECORD / WHOLE / sinewave / cmd 配列 / stream フラグを初期値に。
 4. `streamState.target.*` / `streamState.pa.*` を空に。
 5. 現在接続中のクライアントから `cmdClient` / `streamClient` を再構築 (`stream === true` かつ `urlPathName` に "exc" を含まないもの)。

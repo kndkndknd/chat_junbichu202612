@@ -122,16 +122,28 @@ describe("faceDetectScenario", () => {
     expect(mocks.streamState.target.CHAT).toEqual(["c1", "c2"]);
   });
 
-  it("停止時（検出停止の5秒後）に Redis の chats を空にする", async () => {
+  it("シナリオ開始時（録画要求前）に Redis の chats を空にし、停止時には消さない", async () => {
+    expect(mocks.chatsRedis.clear).not.toHaveBeenCalled();
+
     await succeed("neutral", "c1");
 
-    expect(mocks.chatsRedis.clear).not.toHaveBeenCalled();
+    expect(mocks.chatsRedis.clear).toHaveBeenCalledTimes(1);
+    expect(mocks.chatsRedis.clear.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.recordEmit.mock.invocationCallOrder[0],
+    );
 
     await failTwice("c1");
-    vi.advanceTimersByTime(STOP_DELAY_MS - 1);
-    expect(mocks.chatsRedis.clear).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(STOP_DELAY_MS);
+    expect(mocks.chatsRedis.clear).toHaveBeenCalledTimes(1);
+  });
 
-    vi.advanceTimersByTime(1);
+  it("停止待ち中の交代では chats を再度消さない", async () => {
+    await succeed("neutral", "c1");
+    expect(mocks.chatsRedis.clear).toHaveBeenCalledTimes(1);
+
+    await failTwice("c1");
+    await succeed("neutral", "c2");
+
     expect(mocks.chatsRedis.clear).toHaveBeenCalledTimes(1);
   });
 

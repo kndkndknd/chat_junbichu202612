@@ -18,7 +18,8 @@ export const initRedis = async () => {
     await streamsRedis.clear(key);
     await streamsRedis.setIndex(key, 0);
   }
-  await redis.del("chats");
+  // チャットキューと最新スナップショットを削除する。
+  await redis.del("chats", "chats:latest");
 
   // VIDEOBUFFER の録画を削除
   await clearVideoBuffer();
