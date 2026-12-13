@@ -67,12 +67,26 @@ describe("nightModeSchedule", () => {
     expect(isNightWindow(new Date(2026, 5, 3, 11, 0))).toBe(false);
   });
 
-  it("月曜は基本ルールのスケジュールを実行しない", async () => {
-    const { isScheduleActiveDay } = await importSchedule();
+  it("月曜は基本ルールを据え置き、日時指定区間の境界だけを反映する", async () => {
+    const { resolveNightModeState } = await importSchedule();
 
-    // 2026-06-01 は月曜日。
-    expect(isScheduleActiveDay(new Date(2026, 5, 1, 20, 0))).toBe(false);
-    expect(isScheduleActiveDay(new Date(2026, 5, 2, 20, 0))).toBe(true);
+    // 2026-06-01 は月曜日。基本ルールでは状態を変更しない（hold）。
+    expect(
+      resolveNightModeState(new Date(2026, 5, 1, 20, 0), []),
+    ).toEqual({ shouldBeOn: true, hold: true });
+
+    // 月曜でも日時指定区間内なら ON にし、hold しない。
+    expect(
+      resolveNightModeState(new Date(2026, 11, 14, 20, 0), overridesA),
+    ).toEqual({ shouldBeOn: true, hold: false });
+
+    // 平日の通常ウィンドウは ON/OFF をそのまま返す。
+    expect(
+      resolveNightModeState(new Date(2026, 5, 2, 20, 0), []),
+    ).toEqual({ shouldBeOn: true, hold: false });
+    expect(
+      resolveNightModeState(new Date(2026, 5, 2, 12, 0), []),
+    ).toEqual({ shouldBeOn: false, hold: false });
   });
 
   it("ウィンドウ境界で 1 回だけ有効化・解除し、月曜は状態を据え置く", async () => {

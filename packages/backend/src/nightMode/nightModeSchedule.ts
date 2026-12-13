@@ -37,9 +37,6 @@ export const isNightWindow = (now: Date): boolean => {
   return minutes >= start || minutes < end;
 };
 
-// 基本ルールの境界を発火する曜日か。月曜(getDay()===1)は発火しない。
-export const isScheduleActiveDay = (now: Date): boolean => now.getDay() !== 1;
-
 const isMonday = (now: Date): boolean => now.getDay() === 1;
 
 const isInOverride = (
@@ -105,16 +102,36 @@ const isAfterOverrideEnd = (
   return latestEnd !== null && latestEnd > baseOnStart;
 };
 
+// 現在時刻のナイトモード状態を一箇所で判定する。
+// 起動時は shouldBeOn を使い、tick は hold を見て状態を据え置く。
+export type NightModeScheduleDecision = {
+  shouldBeOn: boolean;
+  // true のとき tick は enable/disable を発火しない（月曜の基本ルール据え置き）。
+  hold: boolean;
+};
+
+export const resolveNightModeState = (
+  now: Date,
+  overrides: NightModeOverride[]
+): NightModeScheduleDecision => {
+  if (isInOverride(now.getTime(), overrides)) {
+    return { shouldBeOn: true, hold: false };
+  }
+  if (isAfterOverrideEnd(now, overrides)) {
+    return { shouldBeOn: false, hold: false };
+  }
+  if (isMonday(now)) {
+    // 日曜19:00からの ON を月曜終日維持する。
+    return { shouldBeOn: true, hold: true };
+  }
+  return { shouldBeOn: isNightWindow(now), hold: false };
+};
+
 // 起動時の初期状態。日時指定区間内なら ON、区間終了後は基本ルールより優先して OFF。
 export const isNightModeScheduledAt = (
   now: Date,
   overrides: NightModeOverride[] = []
-): boolean => {
-  if (isInOverride(now.getTime(), overrides)) return true;
-  if (isAfterOverrideEnd(now, overrides)) return false;
-  if (isMonday(now)) return true; // 日曜19:00からの ON を月曜終日維持する。
-  return isNightWindow(now);
-};
+): boolean => resolveNightModeState(now, overrides).shouldBeOn;
 
 let scheduleTimer: NodeJS.Timeout | null = null;
 // 直近にスケジューラが意図しているナイトモードの状態。境界の検出に使う。
@@ -135,23 +152,13 @@ export const tickNightModeSchedule = (
   now: Date,
   overrides: NightModeOverride[] = scheduleOverrides
 ): void => {
-  const inOverride = isInOverride(now.getTime(), overrides);
-  const afterOverrideEnd = isAfterOverrideEnd(now, overrides);
+  const decision = resolveNightModeState(now, overrides);
+  if (decision.hold) return;
 
-  // 月曜は基本ルールの境界を発火しない。指定区間の境界だけを反映する。
-  if (isMonday(now) && !inOverride && !afterOverrideEnd) return;
-
-  let shouldBeOn = isNightWindow(now);
-  if (inOverride) {
-    shouldBeOn = true;
-  } else if (afterOverrideEnd) {
-    shouldBeOn = false;
-  }
-
-  if (shouldBeOn && !scheduledNightOn) {
+  if (decision.shouldBeOn && !scheduledNightOn) {
     enableNightMode();
     scheduledNightOn = true;
-  } else if (!shouldBeOn && scheduledNightOn) {
+  } else if (!decision.shouldBeOn && scheduledNightOn) {
     disableNightMode();
     scheduledNightOn = false;
   }
