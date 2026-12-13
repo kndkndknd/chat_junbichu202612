@@ -23,6 +23,7 @@ vi.mock("../../src/state", () => ({
     torchType: "STEADY",
     torchBlinkFlag: false,
   },
+  bpmStreamGridDefault: (stream: string) => stream === "PLAYBACK",
   cmdState: {} as any,
 }));
 vi.mock("../../src/data", () => ({
@@ -149,6 +150,8 @@ describe("connectFromClient", () => {
     expect((streamState as any).timelapse).toBe(true);
     expect((bpmState as any).idA.bpm).toBe(60);
     expect((bpmState as any).idA.stream.PLAYBACK).toBeDefined();
+    expect((bpmState as any).idA.stream.PLAYBACK.gridFlag).toBe(true);
+    expect((bpmState as any).idA.stream.CHAT.gridFlag).toBe(false);
   });
 
   test("/2 は facedetection=true, hanged=false の client を登録する", () => {

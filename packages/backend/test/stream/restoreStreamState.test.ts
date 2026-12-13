@@ -72,6 +72,11 @@ describe("restoreStreamState", () => {
       gridFlag: false,
       quantizeFlag: false,
     });
+    expect(bpmState.c1.stream.PLAYBACK).toEqual({
+      beat: 4,
+      gridFlag: true,
+      quantizeFlag: false,
+    });
   });
 
   test("Redis から復元済みの値は上書きしない", () => {

@@ -2,7 +2,11 @@
 import { cmdState } from "./states/cmdState";
 import { streamState, defaultFilterState } from "./states/streamState";
 import { arduinoState } from "./states/arduinoState";
-import { bpmState, bpmStateDefault } from "./states/bpmState";
+import {
+  bpmState,
+  bpmStateDefault,
+  bpmStreamGridDefault,
+} from "./states/bpmState";
 import { clientState } from "./states/clientState";
 import { currentState } from "./states/currentState";
 import { flagState } from "./states/flagState";
@@ -18,6 +22,7 @@ export {
   arduinoState,
   bpmState,
   bpmStateDefault,
+  bpmStreamGridDefault,
   cmdState,
   clientState,
   currentState,

@@ -15,3 +15,8 @@ export const bpmStateDefault = {
   torchBlinkFlag: false,
   torchType: <"STEADY" | "BLINK">"STEADY",
 };
+
+// クライアントの bpmState.stream[stream].gridFlag の既定値。
+// PLAYBACK だけ既定でグリッド再生を有効にする。
+export const bpmStreamGridDefault = (stream: string): boolean =>
+  stream === "PLAYBACK" ? true : bpmStateDefault.gridFlag;

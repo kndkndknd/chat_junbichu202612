@@ -5,6 +5,7 @@ import {
   arduinoState,
   bpmState,
   bpmStateDefault,
+  bpmStreamGridDefault,
   cmdState,
 } from "../state";
 import { streamList } from "../data";
@@ -172,7 +173,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         bpmState[id].stream[stream] = {
           // bpm: bpmStateDefault.bpm,
           beat: bpmStateDefault.beat,
-          gridFlag: bpmStateDefault.gridFlag,
+          gridFlag: bpmStreamGridDefault(stream),
           quantizeFlag: bpmStateDefault.quantizeFlag,
           // latency: bpmStateDefault.latency,
         };
@@ -290,7 +291,7 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         bpmState[sockId].stream[stream] = {
           // bpm: bpmStateDefault.bpm,
           beat: bpmStateDefault.beat,
-          gridFlag: bpmStateDefault.gridFlag,
+          gridFlag: bpmStreamGridDefault(stream),
           quantizeFlag: bpmStateDefault.quantizeFlag,
           // latency: bpmStateDefault.latency,
         };

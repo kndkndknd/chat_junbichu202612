@@ -8,9 +8,11 @@ export const streamState = createPersistedState<streamStateType>("streamState", 
     PLAYBACK: true,
     TIMELAPSE: true,
   },
+  // 実行時のグリッド判定は bpmState[client].stream[stream].gridFlag。
+  // ここは永続化される全体設定で、現在の再生判定には使われていない。
   grid: {
     CHAT: false,
-    PLAYBACK: false,
+    PLAYBACK: true,
     TIMELAPSE: false,
   },
   target: {

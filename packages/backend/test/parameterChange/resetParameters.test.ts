@@ -46,6 +46,7 @@ const makeDirty = () => {
     TORCH: { beat: 3, flag: true, type: "BLINK" },
     stream: {
       CHAT: { beat: 3, gridFlag: true, quantizeFlag: true },
+      PLAYBACK: { beat: 3, gridFlag: false, quantizeFlag: true },
     },
   };
 };
@@ -97,6 +98,7 @@ describe("resetParameters", () => {
     }
     expect(bpmState["c1"].bpm).toBe(bpmStateDefault.bpm);
     expect(bpmState["c1"].stream.CHAT.gridFlag).toBe(false);
+    expect(bpmState["c1"].stream.PLAYBACK.gridFlag).toBe(true);
     expect(bpmState["c1"].stream.CHAT.quantizeFlag).toBe(false);
   });
 

@@ -3,7 +3,11 @@ import { cmdState } from "../state/states/cmdState";
 import { glitchState } from "../state/states/glitchState";
 import { sampleRateState } from "../state/states/sampleRateState";
 import { streamState, defaultFilterState } from "../state/states/streamState";
-import { bpmState, bpmStateDefault } from "../state/states/bpmState";
+import {
+  bpmState,
+  bpmStateDefault,
+  bpmStreamGridDefault,
+} from "../state/states/bpmState";
 import { ioState } from "../state/states/ioState";
 import { parameterList } from "../data/list/parameterList";
 import { stringEmit } from "../socket/ioEmit";
@@ -75,7 +79,7 @@ const resetGlitch = () => {
 const resetGrid = () => {
   for (const client of Object.keys(bpmState)) {
     for (const stream of Object.keys(bpmState[client].stream)) {
-      bpmState[client].stream[stream].gridFlag = bpmStateDefault.gridFlag;
+      bpmState[client].stream[stream].gridFlag = bpmStreamGridDefault(stream);
     }
   }
 };

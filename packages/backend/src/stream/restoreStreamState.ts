@@ -2,6 +2,7 @@ import { streamList } from "../data/list/streamList";
 import {
   bpmState,
   bpmStateDefault,
+  bpmStreamGridDefault,
   currentState,
   defaultFilterState,
   glitchState,
@@ -72,7 +73,7 @@ export const ensureStreamState = (streamName: string): void => {
     if (bpmState[clientId].stream[streamName] === undefined) {
       bpmState[clientId].stream[streamName] = {
         beat: bpmStateDefault.beat,
-        gridFlag: bpmStateDefault.gridFlag,
+        gridFlag: bpmStreamGridDefault(streamName),
         quantizeFlag: bpmStateDefault.quantizeFlag,
       };
     }

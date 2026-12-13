@@ -7,6 +7,7 @@ import {
   clientState,
   bpmState,
   bpmStateDefault,
+  bpmStreamGridDefault,
 } from "../state";
 import { streamList } from "../data";
 
@@ -82,7 +83,7 @@ export const initRedis = async () => {
     ["CHAT", ...streamList].forEach((stream) => {
       bpmState[id].stream[stream] = {
         beat: bpmStateDefault.beat,
-        gridFlag: bpmStateDefault.gridFlag,
+        gridFlag: bpmStreamGridDefault(stream),
         quantizeFlag: bpmStateDefault.quantizeFlag,
       };
     });
