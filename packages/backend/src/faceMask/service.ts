@@ -622,16 +622,17 @@ export class FaceMaskService {
         }
 
         if (result.facesDetected > 0) {
-          if (
-            this.config.wireframeEnabled &&
-            result.masked &&
-            result.wireframe !== true &&
-            !this.wireframeWarningLogged
-          ) {
-            this.wireframeWarningLogged = true;
-            console.warn(
-              `${LOG_PREFIX} sidecar did not apply the requested wireframe; plain mask will be stored`,
-            );
+          if (this.config.wireframeEnabled && result.masked) {
+            if (result.wireframe === true) {
+              // sidecar がワイヤーフレームを適用できた。次に未適用へ戻ったら
+              // 再度警告できるようフラグをリセットする。
+              this.wireframeWarningLogged = false;
+            } else if (!this.wireframeWarningLogged) {
+              this.wireframeWarningLogged = true;
+              console.warn(
+                `${LOG_PREFIX} sidecar did not apply the requested wireframe; plain mask will be stored`,
+              );
+            }
           }
           if (!result.masked || !result.imageBase64) {
             // 顔を検出したのにマスク画像がない状態をno_faceとして扱うと、

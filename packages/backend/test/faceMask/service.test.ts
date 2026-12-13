@@ -159,6 +159,53 @@ describe("FaceMaskService", () => {
     );
   });
 
+  test("ワイヤーフレーム未適用の警告は、適用成功後にリセットして再警告する", async () => {
+    const mask = vi
+      .fn()
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: true,
+        imageBase64: "A",
+        rotationUsed: 0,
+        processingMs: 1,
+        wireframe: false,
+      })
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: true,
+        imageBase64: "B",
+        rotationUsed: 0,
+        processingMs: 1,
+        wireframe: true,
+      })
+      .mockResolvedValueOnce({
+        facesDetected: 1,
+        masked: true,
+        imageBase64: "C",
+        rotationUsed: 0,
+        processingMs: 1,
+        wireframe: false,
+      });
+    const entries = [makeEntry({}, 0), makeEntry({}, 1), makeEntry({}, 2)];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { service } = makeService({
+        config: { wireframeEnabled: true },
+        entries,
+        mask,
+      });
+
+      await service.beginRecording(1);
+      await service.noteChunk(1);
+      await wait(30);
+
+      expect(mask).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("顔0件は元動画を維持してno_faceでreadyにする", async () => {
     const mask = vi.fn(async () => ({
       facesDetected: 0,
