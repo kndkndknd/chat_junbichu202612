@@ -329,6 +329,10 @@ export const chatsRedis = {
     return redis.llen("chats");
   },
 
+  async clear(): Promise<void> {
+    await redis.del("chats");
+  },
+
   async get(index: number): Promise<buffStateType | null> {
     const raw = await redis.lindex("chats", index);
     if (!raw) return null;

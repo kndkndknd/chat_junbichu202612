@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     randomrate: { CHAT: false, PLAYBACK: false },
   },
   faceDetectRandomRateState: { CHAT: false, PLAYBACK: false },
+  chatsRedis: { clear: vi.fn(async () => undefined) },
 }));
 
 vi.mock("../../src/cmd/execStop", () => ({ execStop: mocks.execStop }));
@@ -32,6 +33,9 @@ vi.mock("../../src/socket/ioEmit", () => ({
 vi.mock("../../src/webRTC/callSession", () => ({
   startWebRtcCall: mocks.startWebRtcCall,
   endWebRtcCallIfOrigin: mocks.endWebRtcCallIfOrigin,
+}));
+vi.mock("../../src/redis/streamsRedis", () => ({
+  chatsRedis: mocks.chatsRedis,
 }));
 vi.mock("../../src/state", () => ({
   clientState: mocks.clientState,
@@ -68,6 +72,7 @@ describe("faceDetectScenario", () => {
     mocks.startWebRtcCall.mockClear();
     mocks.endWebRtcCallIfOrigin.mockClear();
     mocks.execStreamPreparation.mockClear();
+    mocks.chatsRedis.clear.mockClear();
     mocks.clientState.client = { c1: {}, c2: {} };
     mocks.currentState.stream = { CHAT: false };
     mocks.streamState.target = { CHAT: [] };
@@ -115,6 +120,19 @@ describe("faceDetectScenario", () => {
 
     vi.advanceTimersByTime(3000);
     expect(mocks.streamState.target.CHAT).toEqual(["c1", "c2"]);
+  });
+
+  it("停止時（検出停止の5秒後）に Redis の chats を空にする", async () => {
+    await succeed("neutral", "c1");
+
+    expect(mocks.chatsRedis.clear).not.toHaveBeenCalled();
+
+    await failTwice("c1");
+    vi.advanceTimersByTime(STOP_DELAY_MS - 1);
+    expect(mocks.chatsRedis.clear).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(mocks.chatsRedis.clear).toHaveBeenCalledTimes(1);
   });
 
   it("surprised は CHAT と PLAYBACK の randomrate を検出停止の5秒後まで有効化する", async () => {

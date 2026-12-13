@@ -10,6 +10,7 @@ import { execStop } from "../cmd/execStop";
 import { execStreamPreparation } from "../cmd/execStreamPreparation";
 import { recordEmit } from "../stream/recordEmit";
 import { chatReqEmit } from "../socket/ioEmit";
+import { chatsRedis } from "../redis/streamsRedis";
 import { endWebRtcCallIfOrigin, startWebRtcCall } from "../webRTC/callSession";
 import type { FaceExpression } from "../faceExpression";
 
@@ -105,6 +106,11 @@ const stopScenario = (): void => {
   } finally {
     // 顔認識から開始した通話だけを終了する（WEBRTC コマンド由来は維持）。
     endWebRtcCallIfOrigin("faceDetect", "guard");
+    // 停止後に古いチャットが再生されないよう、Redis の chats を空にする。
+    // 停止処理は同期のため、完了は待たずに失敗だけログへ残す。
+    void chatsRedis.clear().catch((error) => {
+      console.error("[faceDetectScenario] failed to clear chats:", error);
+    });
     for (const stream of GLITCH_STREAMS) {
       if (!releaseGlitch[stream]) continue;
       glitchState.glitch[stream] = false;
