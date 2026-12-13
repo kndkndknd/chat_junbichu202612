@@ -5,7 +5,7 @@ export const bpmState: {
 } = {};
 
 export const bpmStateDefault = {
-  bpm: 60,
+  bpm: 160,
   beat: 4,
   gridFlag: false,
   quantizeFlag: false,
