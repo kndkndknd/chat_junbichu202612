@@ -136,6 +136,7 @@ class FaceMasker:
             )
 
         combined = np.zeros((upright.shape[0], upright.shape[1]), dtype=np.uint8)
+        masked_faces = []
         for landmarks in faces:
             mask = build_face_mask(
                 upright.shape,
@@ -145,6 +146,7 @@ class FaceMasker:
             )
             if mask is not None:
                 combined = cv2.bitwise_or(combined, mask)
+                masked_faces.append(landmarks)
 
         if int(combined.max()) == 0:
             return MaskResult(
@@ -163,7 +165,9 @@ class FaceMasker:
         if opts.wireframe:
             candidate = masked.copy()
             try:
-                drawn = draw_face_wireframes(candidate, faces)
+                # 白抜きできた顔だけに描く。マスク生成に失敗した顔へ線を描くと、
+                # 白抜きされていない顔の輪郭がそのまま残ってしまう。
+                drawn = draw_face_wireframes(candidate, masked_faces)
                 if drawn > 0:
                     masked = candidate
                     wireframe_applied = True
