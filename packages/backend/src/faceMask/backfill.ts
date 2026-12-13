@@ -36,6 +36,7 @@ export type FaceMaskBackfillBatchOptions = {
   rotationAuto: boolean;
   upperArchInset: number;
   jpegQuality: number;
+  wireframe?: boolean;
   shouldPause?: () => boolean;
   now?: () => Date;
 };
@@ -146,6 +147,7 @@ export const runFaceMaskBackfillBatch = async (
           requestId: `backfill-${String(document._id)}-${candidate}`,
           upperArchInset: options.upperArchInset,
           jpegQuality: options.jpegQuality,
+          wireframe: options.wireframe === true,
         });
         if (result.facesDetected > 0 || candidates.length === 1) break;
       }

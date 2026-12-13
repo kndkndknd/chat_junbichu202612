@@ -112,6 +112,7 @@ export class FaceMaskService {
   private initialized = false;
   private statusLoadCompleted = false;
   private backfillDone = false;
+  private wireframeWarningLogged = false;
 
   constructor(dependencies: FaceMaskServiceDependencies) {
     this.config = dependencies.config;
@@ -621,6 +622,17 @@ export class FaceMaskService {
         }
 
         if (result.facesDetected > 0) {
+          if (
+            this.config.wireframeEnabled &&
+            result.masked &&
+            result.wireframe !== true &&
+            !this.wireframeWarningLogged
+          ) {
+            this.wireframeWarningLogged = true;
+            console.warn(
+              `${LOG_PREFIX} sidecar did not apply the requested wireframe; plain mask will be stored`,
+            );
+          }
           if (!result.masked || !result.imageBase64) {
             // 顔を検出したのにマスク画像がない状態をno_faceとして扱うと、
             // 顔が残ったまま再生可能になる。恒久エラーとしてfail-openする。
@@ -744,6 +756,7 @@ export class FaceMaskService {
       detectOnly,
       upperArchInset: this.config.upperArchInset,
       jpegQuality: this.config.jpegQuality,
+      wireframe: this.config.wireframeEnabled,
     });
   }
 }

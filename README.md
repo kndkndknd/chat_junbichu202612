@@ -53,6 +53,7 @@ pnpm workspace（`packages/*`）です。
 | `FACE_MASK_MAX_WAIT_MS` | `3600000` | sidecar停止時にfail-openするまでの時間（60分）。 |
 | `FACE_MASK_RETRY_DELAY_MS` | `30000` | sidecar失敗時の再試行間隔。 |
 | `FACE_MASK_JPEG_QUALITY` | `90` | 白抜き後のJPEG品質（1〜100にclamp）。 |
+| `FACE_MASK_WIREFRAME_ENABLED` | `false` | 白抜き後にface-api.js風の68点ワイヤーフレームを描く。 |
 | `FACE_MASK_STATUS_RETENTION` | `200` | Redisに残す処理済み状態数。古いterminal状態を削除。 |
 | `FACE_MASK_ROTATION_AUTO` | `true` | 古い録画の回転（90/270度）を自動判定する。 |
 | `FACE_MASK_BACKFILL_ENABLED` | `false` | 起動時にMongoDBの未処理RECORDを低優先度でバックフィル。 |
@@ -81,6 +82,7 @@ FACE_MASK_ENABLED=true
 FACE_MASK_SIDECAR_URL=http://127.0.0.1:8091
 FACE_MASK_API_TOKEN=change-me
 FACE_MASK_ROTATION_AUTO=true
+FACE_MASK_WIREFRAME_ENABLED=true
 FACE_MASK_STATUS_RETENTION=200
 FACE_MASK_UPPER_ARCH_INSET=0.20
 # 起動時バックフィルを使う場合

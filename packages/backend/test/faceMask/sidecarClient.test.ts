@@ -118,4 +118,61 @@ describe("FaceMaskSidecarClient", () => {
       height: 360,
     });
   });
+
+  test("wireframe指定をsidecarのoptionsへ送り、応答値を保持する", async () => {
+    axiosMock.post.mockResolvedValue({
+      status: 200,
+      data: {
+        ok: true,
+        protocolVersion: 1,
+        facesDetected: 1,
+        masked: true,
+        wireframe: true,
+        image: {
+          mimeType: "image/jpeg",
+          base64: "CCCC",
+          width: 640,
+          height: 360,
+        },
+        rotationUsed: 0,
+        processingMs: 12.5,
+      },
+    });
+
+    await expect(
+      client.mask({ ...input, wireframe: true }),
+    ).resolves.toMatchObject({
+      masked: true,
+      wireframe: true,
+    });
+
+    expect(axiosMock.post).toHaveBeenCalledWith(
+      "http://sidecar/v1/mask",
+      expect.objectContaining({
+        options: expect.objectContaining({ wireframe: true }),
+      }),
+      expect.anything(),
+    );
+  });
+
+  test("wireframe未指定ならoptionsへ含めない", async () => {
+    axiosMock.post.mockResolvedValue({
+      status: 200,
+      data: {
+        ok: true,
+        protocolVersion: 1,
+        facesDetected: 0,
+        masked: false,
+        rotationUsed: 0,
+        processingMs: 1,
+      },
+    });
+
+    await client.mask(input);
+
+    const body = axiosMock.post.mock.calls[0][1] as {
+      options: Record<string, unknown>;
+    };
+    expect(body.options).not.toHaveProperty("wireframe");
+  });
 });

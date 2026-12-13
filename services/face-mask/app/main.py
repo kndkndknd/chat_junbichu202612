@@ -49,6 +49,7 @@ class MaskOptionsIn(BaseModel):
     expandRatio: float = Field(default=0.02, ge=0.0, le=0.1)
     jpegQuality: int = Field(default=90, ge=1, le=100)
     detectOnly: bool = False
+    wireframe: bool = False
 
 
 class MaskRequest(BaseModel):
@@ -108,6 +109,7 @@ def health() -> dict:
         "modelVersion": "float16-1",
         "ready": True,
         "maxFaces": MAX_FACES,
+        "wireframe": True,
     }
 
 
@@ -158,6 +160,7 @@ def mask_endpoint(
         expand_ratio=request.options.expandRatio,
         jpeg_quality=request.options.jpegQuality,
         detect_only=request.options.detectOnly,
+        wireframe=request.options.wireframe,
     )
 
     started = time.perf_counter()
@@ -170,6 +173,7 @@ def mask_endpoint(
         "ok": True,
         "facesDetected": result.faces_detected,
         "masked": result.masked,
+        "wireframe": result.wireframe,
         "rotationUsed": result.rotation_used,
         "processingMs": elapsed_ms,
     }
