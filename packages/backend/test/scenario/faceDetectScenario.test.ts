@@ -1,24 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  execStop: vi.fn(),
-  recordEmit: vi.fn(),
-  chatReqEmit: vi.fn(),
-  startWebRtcCall: vi.fn(),
-  endWebRtcCallIfOrigin: vi.fn(),
-  execStreamPreparation: vi.fn(),
-  clientState: { client: {} as Record<string, unknown> },
-  currentState: { stream: { CHAT: false } },
-  streamState: { target: { CHAT: [] as string[] } },
-  glitchState: {
-    glitch: { CHAT: false, PLAYBACK: false, TIMELAPSE: false },
-  },
-  sampleRateState: {
-    randomrate: { CHAT: false, PLAYBACK: false },
-  },
-  faceDetectRandomRateState: { CHAT: false, PLAYBACK: false },
-  chatsRedis: { clear: vi.fn(async () => undefined) },
-}));
+const mocks = vi.hoisted(() => {
+  // 既定値（5秒）で時間を進めるテストなので、.env やシェルの
+  // STOP_DELAY_MS に影響されないよう、モジュール読み込み前に固定する。
+  process.env.STOP_DELAY_MS = "5000";
+  // 既存の挙動（5秒後の停止・同一端末ではキャンセルしない）を検証するため、
+  // セッション上限ルールは無効に固定する。
+  process.env.FACE_DETECT_SESSION_LIMIT_ENABLED = "false";
+  return {
+    execStop: vi.fn(),
+    recordEmit: vi.fn(),
+    chatReqEmit: vi.fn(),
+    startWebRtcCall: vi.fn(),
+    endWebRtcCallIfOrigin: vi.fn(),
+    execStreamPreparation: vi.fn(),
+    clientState: { client: {} as Record<string, unknown> },
+    currentState: { stream: { CHAT: false } },
+    streamState: { target: { CHAT: [] as string[] } },
+    glitchState: {
+      glitch: { CHAT: false, PLAYBACK: false, TIMELAPSE: false },
+    },
+    sampleRateState: {
+      randomrate: { CHAT: false, PLAYBACK: false },
+    },
+    faceDetectRandomRateState: { CHAT: false, PLAYBACK: false },
+    chatsRedis: { clear: vi.fn(async () => undefined) },
+  };
+});
 
 vi.mock("../../src/cmd/execStop", () => ({ execStop: mocks.execStop }));
 vi.mock("../../src/cmd/execStreamPreparation", () => ({

@@ -49,8 +49,8 @@
 
 ### 2.2 顔検出シナリオ
 - `faceDetectScenario` のステップ遅延・スナップショット協調遅延・顔検出ブロック時間の算出は削除済み。
-- 現在は30チャンク録画要求を全表情で行い、認識時はストリームを停止しない（停止はアクティブ端末の検出停止の5秒後）。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` のときは CHAT と PLAYBACK を即時開始する。負の4表情は GLITCH.CHAT / GLITCH.PLAYBACK を有効化し、このシナリオが有効化したストリームだけ停止時に解除する。`surprised` は CHAT / PLAYBACK の randomrate も停止まで有効化する（事前に有効な場合は維持）。`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除する。`happy` は WebRTC 通話と CHAT を同時に開始する。
-- 実行中は検出ループごとの成功／失敗通知を受け取り、アクティブ端末の成功で連続失敗回数をリセットする。アクティブ端末の失敗が2回連続するか、成功通知が `SILENCE_TIMEOUT_MS = 10秒` 途絶すると「検出停止」と判定し、`STOP_DELAY_MS = 5秒` 後に `execStop("all")`・WebRTC 通話終了・このシナリオが有効化した GLITCH.CHAT / GLITCH.PLAYBACK / CHAT・PLAYBACK randomrate の解除を行う。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする（交代）。同一アクティブ端末の再検出ではキャンセルしない。
+- 現在は30チャンク録画要求を全表情で行い、認識時はストリームを停止しない（停止はアクティブ端末の検出停止の猶予経過後）。`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` のときは CHAT と PLAYBACK を即時開始する。負の4表情は GLITCH.CHAT / GLITCH.PLAYBACK を有効化し、このシナリオが有効化したストリームだけ停止時に解除する。`surprised` は CHAT / PLAYBACK の randomrate も停止まで有効化する（事前に有効な場合は維持）。`neutral` / `surprised` / `happy` は既存の GLITCH.CHAT / GLITCH.PLAYBACK を解除する。`happy` は WebRTC 通話と CHAT を同時に開始する。
+- 実行中は検出ループごとの成功／失敗通知を受け取り、アクティブ端末の成功で連続失敗回数をリセットする。アクティブ端末の失敗が2回連続するか、成功通知が `SILENCE_TIMEOUT_MS = 10秒` 途絶すると「検出停止」と判定し、猶予後に `execStop("all")`・WebRTC 通話終了・このシナリオが有効化した GLITCH.CHAT / GLITCH.PLAYBACK / CHAT・PLAYBACK randomrate の解除を行う。猶予はルール無効時が `STOP_DELAY_MS = 5秒`、有効時が `STOP_DELAY_MS` と `FACE_DETECT_RESUME_GRACE_MS = 7秒` の大きい方。停止待ち中にアクティブ端末以外が検出すると、その端末で初回処理をやり直して停止をキャンセルする（交代）。ルール無効時は同一アクティブ端末の再検出ではキャンセルしない。ルール有効時は猶予内ならキャンセルし、開始から `FACE_DETECT_MAX_SESSION_MS = 90秒` で強制停止、最大時間停止後は `FACE_DETECT_COOLDOWN_MS = 30秒` の間、検出結果を無視する。
 - CHAT 開始時から3秒後（`START_CHAT_DELAY_MS = 3000`）に CHAT の宛先を全クライアントへ広げる `setTimeout` がある。停止待ち・停止済み・次シナリオ開始済みの場合は何もしない。
 
 ---
@@ -250,7 +250,11 @@
 |---|---|---|---|
 | `INTERVAL_MS` | 1,500,000ms(25分) | scenarioItsuki.ts | シナリオ周期 |
 | ナイトモード判定 | 60,000ms | nightModeSchedule.ts | 19:00 ON / 11:00 OFF（月曜を除く） |
-| `STOP_DELAY_MS` | 5,000ms | faceDetectScenario.ts | 検出停止判定から全停止までの猶予 |
+| `STOP_DELAY_MS` | 5,000ms（既定） | faceDetectScenario.ts | 検出停止判定から全停止までの猶予。環境変数 `STOP_DELAY_MS` で変更可 |
+| `FACE_DETECT_SESSION_LIMIT_ENABLED` | `false`（既定） | faceDetectScenario.ts | セッション上限ルールの有効化（環境変数） |
+| `FACE_DETECT_RESUME_GRACE_MS` | 7,000ms（既定） | faceDetectScenario.ts | ルール有効時の再開猶予。`STOP_DELAY_MS` との大きい方（環境変数） |
+| `FACE_DETECT_MAX_SESSION_MS` | 90,000ms（既定） | faceDetectScenario.ts | ルール有効時のセッション最大時間（環境変数） |
+| `FACE_DETECT_COOLDOWN_MS` | 30,000ms（既定） | faceDetectScenario.ts | 最大時間停止後のクールダウン（環境変数） |
 | `SILENCE_TIMEOUT_MS` | 10,000ms | faceDetectScenario.ts | 検出通知が途絶えた場合の停止判定 |
 | `FACE_DETECT_MIN_INTERVAL_MS` | 250ms | faceDetectGuard.ts | 検出成功／失敗通知のレート制限 |
 | 絶対時刻上限 | 10,800,000ms(3時間) | splitTimerCmd.ts | スケジュール絶対/相対分岐 |

@@ -361,7 +361,7 @@ AudioWorklet のバッファは 8192 frames。`chatWorklet.ts` の
   操作者の録画を上書きしないようスキップする。
 - `textPrint = false` のため、この経路では `RECORD` テキストを表示しない。
 - 録画開始時点ではストリームを停止しない。停止はアクティブ端末の検出停止
-  （2回連続失敗または10秒通知途絶）から5秒後に `execStop("all")` で行う。
+  （2回連続失敗または10秒通知途絶）から猶予後に `execStop("all")` で行う。
 - その停止時、30チャンク未満なら `execStop` 経由で録画ウィンドウを閉じる。
 - `neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` では CHAT と PLAYBACK を
   開始するが、これは録画完了を待たない。`happy` は WebRTC 通話と CHAT を同時に開始する。

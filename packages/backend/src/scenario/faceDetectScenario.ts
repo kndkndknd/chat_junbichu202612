@@ -14,8 +14,46 @@ import { chatsRedis } from "../redis/streamsRedis";
 import { endWebRtcCallIfOrigin, startWebRtcCall } from "../webRTC/callSession";
 import type { FaceExpression } from "../faceExpression";
 
+// .env のミリ秒指定を読む。未設定・不正値は既定値。
+// setTimeout が即時発火になる上限を超える値は clamp する。
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const parseEnvMs = (raw: string | undefined, fallback: number): number => {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 0
+    ? Math.min(parsed, MAX_TIMEOUT_MS)
+    : fallback;
+};
+
 // 顔認識が途切れたと判定してから停止するまでの猶予。
-const STOP_DELAY_MS = 5 * 1000;
+// .env の STOP_DELAY_MS で変更できる。未設定・不正値は既定の5秒。
+const STOP_DELAY_MS = parseEnvMs(process.env.STOP_DELAY_MS, 5 * 1000);
+
+// 顔認識セッションの上限ルール。FACE_DETECT_SESSION_LIMIT_ENABLED=true で有効。
+// 有効時は「停止判定から猶予内の再開を許す」「開始から最大時間で強制停止」
+// 「最大時間停止後はクールダウン中、検出結果を無視する」。
+const SESSION_LIMIT_ENABLED =
+  (process.env.FACE_DETECT_SESSION_LIMIT_ENABLED ?? "false")
+    .trim()
+    .toLowerCase() === "true";
+// 停止判定から再開を許す猶予。ルール無効時は STOP_DELAY_MS を使う。
+const RESUME_GRACE_MS = parseEnvMs(
+  process.env.FACE_DETECT_RESUME_GRACE_MS,
+  7 * 1000,
+);
+// 1セッションの最大時間。最初の検出（シナリオ開始）から数える。
+const MAX_SESSION_MS = parseEnvMs(
+  process.env.FACE_DETECT_MAX_SESSION_MS,
+  90 * 1000,
+);
+// 最大時間で停止した後、次のセッションを始めない時間。
+const COOLDOWN_MS = parseEnvMs(
+  process.env.FACE_DETECT_COOLDOWN_MS,
+  30 * 1000,
+);
+// ルール有効時の停止までの猶予。7秒を下限とし、STOP_DELAY_MS が長ければそちらを優先。
+const STOP_COUNTDOWN_MS = SESSION_LIMIT_ENABLED
+  ? Math.max(STOP_DELAY_MS, RESUME_GRACE_MS)
+  : STOP_DELAY_MS;
 // 検出結果の連続失敗がこの回数に達したら「顔認識が途切れた」と判定する。
 // 1回の取りこぼしでは停止せず、2回に1回成功していれば継続とみなす。
 const CONSECUTIVE_MISS_LIMIT = 2;
@@ -40,12 +78,17 @@ export type FaceDetectResult = {
 export type FaceDetectScenarioStatus = "started" | "continued" | "ignored";
 
 let scenarioActive = false;
-// 停止判定後、5秒後の停止を待っている状態。この間、アクティブ端末の
-// 再検出では停止をキャンセルしない。アクティブ端末以外の検出は、その端末へ
-// シナリオを交代して停止をキャンセルする。
+// 停止判定後、猶予時間後の停止を待っている状態。ルール無効時はアクティブ端末の
+// 再検出では停止をキャンセルしない。ルール有効時は猶予内ならキャンセルする。
+// アクティブ端末以外の検出は、その端末へシナリオを交代して停止をキャンセルする。
 let stopPending = false;
 let stopTimer: ReturnType<typeof setTimeout> | null = null;
 let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+// セッション開始から MAX_SESSION_MS 後に強制停止するタイマー。
+// 停止待ち中の交代ではリセットしない。
+let maxSessionTimer: ReturnType<typeof setTimeout> | null = null;
+// 最大時間停止後のクールダウン終了時刻（epoch ms）。0 はクールダウンなし。
+let cooldownUntil = 0;
 let consecutiveMisses = 0;
 // このシナリオが GLITCH.CHAT / GLITCH.PLAYBACK を有効化した場合だけ、
 // 停止時に戻す。事前に有効化されていた場合は上書きしない。
@@ -97,7 +140,9 @@ const startChat = (
   }, START_CHAT_DELAY_MS);
 };
 
-const stopScenario = (): void => {
+type StopReason = "detection-lost" | "max-session";
+
+const stopScenario = (reason: StopReason, detail?: string): void => {
   if (!scenarioActive) return;
   // 停止後の遅延コールバックを無効にする。
   scenarioGeneration++;
@@ -127,19 +172,43 @@ const stopScenario = (): void => {
     }
     silenceTimer = clearTimer(silenceTimer);
     stopTimer = clearTimer(stopTimer);
-    console.log(
-      `[faceDetectScenario] stopped (${STOP_DELAY_MS}ms after detection lost)`,
-    );
+    maxSessionTimer = clearTimer(maxSessionTimer);
+    const stopDetail =
+      reason === "max-session"
+        ? `max session ${MAX_SESSION_MS}ms reached`
+        : (detail ??
+          `grace ${STOP_COUNTDOWN_MS}ms elapsed after detection lost`);
+    console.log(`[faceDetectScenario] stopped (${stopDetail})`);
+    // クールダウンは最大時間による停止だけに適用する。
+    // 検出途絶による早期停止では、次の検出でそのまま新しいセッションを始める。
+    if (SESSION_LIMIT_ENABLED && reason === "max-session") {
+      cooldownUntil = Date.now() + COOLDOWN_MS;
+      if (COOLDOWN_MS > 0) {
+        console.log(`[faceDetectScenario] cooldown ${COOLDOWN_MS}ms`);
+      }
+    }
   }
+};
+
+const cancelStopCountdown = (): void => {
+  stopPending = false;
+  stopTimer = clearTimer(stopTimer);
 };
 
 const beginStopCountdown = (reason: string): void => {
   if (!scenarioActive || stopPending) return;
   stopPending = true;
   silenceTimer = clearTimer(silenceTimer);
-  stopTimer = setTimeout(stopScenario, STOP_DELAY_MS);
+  stopTimer = setTimeout(
+    () =>
+      stopScenario(
+        "detection-lost",
+        `${reason}; grace ${STOP_COUNTDOWN_MS}ms elapsed`,
+      ),
+    STOP_COUNTDOWN_MS,
+  );
   console.log(
-    `[faceDetectScenario] detection lost (${reason}); stop in ${STOP_DELAY_MS}ms`,
+    `[faceDetectScenario] detection lost (${reason}); stop in ${STOP_COUNTDOWN_MS}ms`,
   );
 };
 
@@ -277,7 +346,18 @@ const startScenario = async (
     releaseRandomRate[stream] = false;
   }
   activeClientId = detectedClientId;
+  cooldownUntil = 0;
   const generation = ++scenarioGeneration;
+
+  // セッション開始（最初の検出）から最大時間を数える。
+  // 停止待ち中の交代ではこのタイマーをリセットしない。
+  maxSessionTimer = clearTimer(maxSessionTimer);
+  if (SESSION_LIMIT_ENABLED) {
+    maxSessionTimer = setTimeout(() => {
+      if (!scenarioActive) return;
+      stopScenario("max-session");
+    }, MAX_SESSION_MS);
+  }
 
   // 前回のシナリオで録画したチャットが次回の再生に混ざらないよう、
   // 録画要求の前にキューを空にする。失敗してもシナリオは継続する。
@@ -286,6 +366,9 @@ const startScenario = async (
   } catch (error) {
     console.error("[faceDetectScenario] failed to clear chats:", error);
   }
+
+  // クリア待ちの間に停止していたら、停止後のセットアップを続けない。
+  if (generation !== scenarioGeneration || !scenarioActive) return;
 
   // 通知が途絶えた場合に備え、セットアップの成否に依存させずタイマーを設置する。
   armSilenceTimer();
@@ -301,8 +384,7 @@ const takeOverScenario = async (
   expression: FaceExpression | undefined,
   detectedClientId: string,
 ): Promise<void> => {
-  stopPending = false;
-  stopTimer = clearTimer(stopTimer);
+  cancelStopCountdown();
   consecutiveMisses = 0;
   activeClientId = detectedClientId;
   const generation = ++scenarioGeneration;
@@ -326,19 +408,38 @@ const takeOverScenario = async (
 //   - シナリオが無ければ開始する。
 //   - 実行中でアクティブ端末なら連続失敗回数をリセットする（セットアップは再実行しない）。
 //   - 実行中でアクティブ端末以外なら何もしない。
+//   - 停止待ち中でルール有効かつアクティブ端末なら、猶予内の再開として停止をキャンセルする。
 //   - 停止待ち中でアクティブ端末以外なら、その端末で初回処理をやり直して交代する。
 // 失敗:
 //   - 実行中かつアクティブ端末の失敗だけを加算し、2回連続で停止判定に入る。
+// 最大時間停止後のクールダウン中は、成功・失敗とも何もしない。
 export const receiveFaceDetectResult = async (
   result: FaceDetectResult,
 ): Promise<FaceDetectScenarioStatus> => {
+  if (SESSION_LIMIT_ENABLED) {
+    if (Date.now() < cooldownUntil) return "ignored";
+    cooldownUntil = 0;
+  }
+
   if (!result.detected) {
     handleMiss(result.detectedClientId);
     return "ignored";
   }
 
-  // 停止待ち中の再検出で延長できるのは、アクティブ端末以外だけ。
+  // 停止待ち中の再検出で延長できるのは、ルール有効時のアクティブ端末と、
+  // 常にアクティブ端末以外（交代）。
   if (stopPending) {
+    if (
+      SESSION_LIMIT_ENABLED &&
+      result.detectedClientId !== undefined &&
+      result.detectedClientId === activeClientId
+    ) {
+      cancelStopCountdown();
+      consecutiveMisses = 0;
+      armSilenceTimer();
+      console.log("[faceDetectScenario] resumed within grace (same client)");
+      return "continued";
+    }
     if (
       result.detectedClientId !== undefined &&
       result.detectedClientId !== activeClientId
