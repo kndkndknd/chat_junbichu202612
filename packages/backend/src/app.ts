@@ -40,6 +40,7 @@ import {
   isNightModeActive,
 } from "./nightMode/nightMode";
 import {
+  getNightModeOverridesStatus,
   loadNightModeOverrides,
   startNightModeSchedule,
 } from "./nightMode/nightModeSchedule";
@@ -254,6 +255,15 @@ app.post("/api/scenario", async function (req, res) {
 });
 
 
+// ナイトモードの状態と、日時指定区間の読み込み結果を返す。
+app.get("/api/nightmode", function (_req, res) {
+  res.json({
+    success: true,
+    nightmode: isNightModeActive(),
+    overrides: getNightModeOverridesStatus(),
+  });
+});
+
 // ナイトモードの ON/OFF を切り替える。
 // value:true で全端末の顔認識停止 + scenarioItsuki 停止 + 全端末 BLACK + ミュート。
 // value:false でナイトモードを解除する（顔認識を元の設定に復元し、BLACK とミュートを解除）。
@@ -404,17 +414,13 @@ loadAllStates()
     // 前回プロセスの録画状態を復旧し、未処理のrecordIndexを再キューする。
     void faceMaskService.init();
     // 起動時点で夜間ウィンドウ内なら即 ON。以降 1 分ごとに境界を判定する。
-    // 日時指定の追加 ON 区間は config/nightModeOverrides.json から読み込む。
-    startNightModeSchedule(
-      loadNightModeOverrides(
-        path.resolve(
-          __dirname,
-          "../../..",
-          "config",
-          "nightModeOverrides.json"
-        )
-      )
-    );
+    // 日時指定の追加 ON 区間は NIGHT_MODE_OVERRIDES_PATH（相対パスはリポジトリ直下基準）
+    // または既定の config/nightModeOverrides.json から読み込む。
+    const repoRoot = path.resolve(__dirname, "../../..");
+    const overridesPath = process.env.NIGHT_MODE_OVERRIDES_PATH
+      ? path.resolve(repoRoot, process.env.NIGHT_MODE_OVERRIDES_PATH)
+      : path.join(repoRoot, "config", "nightModeOverrides.json");
+    startNightModeSchedule(loadNightModeOverrides(overridesPath));
   })
   .catch((err) => {
     console.error("Redis init error:", err);

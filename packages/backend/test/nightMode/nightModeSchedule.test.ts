@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 
 const mocks = vi.hoisted(() => ({
   enableNightMode: vi.fn(),
@@ -28,6 +31,16 @@ const overridesB = [
   interval([2026, 11, 20, 18, 0], [2026, 11, 21, 11, 0]),
 ];
 
+const tempDirs: string[] = [];
+
+const writeOverridesFile = (content: string): string => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "night-mode-overrides-"));
+  tempDirs.push(dir);
+  const file = path.join(dir, "nightModeOverrides.json");
+  fs.writeFileSync(file, content);
+  return file;
+};
+
 describe("nightModeSchedule", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -36,7 +49,11 @@ describe("nightModeSchedule", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("19:00 以降または 11:00 より前を夜間ウィンドウとする", async () => {
@@ -206,7 +223,8 @@ describe("nightModeSchedule", () => {
     stopNightModeSchedule();
   });
 
-  it("日時指定を検証し、不正な項目は読み飛ばす", async () => {
+  it("日時指定を検証し、不正な項目は警告して読み飛ばす", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { parseNightModeOverrides } = await importSchedule();
 
     const parsed = parseNightModeOverrides({
@@ -230,13 +248,91 @@ describe("nightModeSchedule", () => {
         end: Date.parse("2026-12-16T11:00:00+09:00"),
       },
     ]);
+    expect(warn).toHaveBeenCalledTimes(3);
   });
 
-  it("設定ファイルがなくても空の区間で動作する", async () => {
-    const { loadNightModeOverrides } = await importSchedule();
+  it("読み込んだ件数とスキップした不正項目を status に残す", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const file = writeOverridesFile(
+      JSON.stringify({
+        overrides: [
+          {
+            start: "2026-12-14T19:00:00+09:00",
+            end: "2026-12-16T11:00:00+09:00",
+          },
+          { start: "invalid", end: "2026-12-16T11:00:00+09:00" },
+        ],
+      })
+    );
+    const { getNightModeOverridesStatus, loadNightModeOverrides } =
+      await importSchedule();
+
+    const overrides = loadNightModeOverrides(file);
+
+    expect(overrides).toEqual([
+      {
+        start: Date.parse("2026-12-14T19:00:00+09:00"),
+        end: Date.parse("2026-12-16T11:00:00+09:00"),
+      },
+    ]);
+    expect(getNightModeOverridesStatus()).toEqual({
+      path: file,
+      loaded: 1,
+      skipped: 1,
+      error: null,
+    });
+    expect(warn).toHaveBeenCalled();
+    expect(log).toHaveBeenCalled();
+  });
+
+  it("壊れた JSON は error として status に残す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = writeOverridesFile("{ not json");
+    const { getNightModeOverridesStatus, loadNightModeOverrides } =
+      await importSchedule();
+
+    expect(loadNightModeOverrides(file)).toEqual([]);
+    const status = getNightModeOverridesStatus();
+    expect(status.path).toBe(file);
+    expect(status.loaded).toBe(0);
+    expect(status.skipped).toBe(0);
+    expect(status.error).not.toBeNull();
+    expect(error).toHaveBeenCalled();
+  });
+
+  it("設定のルート形状が不正なら error と警告を残す", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = writeOverridesFile(JSON.stringify({ overrides: "invalid" }));
+    const { getNightModeOverridesStatus, loadNightModeOverrides } =
+      await importSchedule();
+
+    expect(loadNightModeOverrides(file)).toEqual([]);
+    expect(getNightModeOverridesStatus()).toEqual({
+      path: file,
+      loaded: 0,
+      skipped: 0,
+      error: "overrides must be an array or { overrides: [...] }",
+    });
+    expect(warn).toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+  });
+
+  it("設定ファイルがなくても空の区間で動作し、status に error を残す", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { getNightModeOverridesStatus, loadNightModeOverrides } =
+      await importSchedule();
 
     expect(
       loadNightModeOverrides("/nonexistent/nightModeOverrides.json")
     ).toEqual([]);
+    expect(getNightModeOverridesStatus()).toEqual({
+      path: "/nonexistent/nightModeOverrides.json",
+      loaded: 0,
+      skipped: 0,
+      error: "overrides file not found",
+    });
+    expect(warn).toHaveBeenCalled();
   });
 });

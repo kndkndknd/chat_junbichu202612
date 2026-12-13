@@ -29,13 +29,13 @@
 - **ファイル**: `backend/src/nightMode/nightModeSchedule.ts`
 - **インターバル**: 60,000ms（1分）
 - **ON ウィンドウ**: 19:00〜翌11:00（`isNightWindow()`）
-- **日時指定区間**: `config/nightModeOverrides.json` の `overrides` を追加の ON 区間として扱う。区間内は通常ウィンドウ外でも ON、区間終了時は月曜終日の据え置きより優先して OFF にする。
+- **日時指定区間**: `config/nightModeOverrides.json`（`NIGHT_MODE_OVERRIDES_PATH` で変更可）の `overrides` を追加の ON 区間として扱う。区間内は通常ウィンドウ外でも ON、区間終了時は月曜終日の据え置きより優先して OFF にする。
 - **動作**:
   - 毎分 `tickNightModeSchedule(new Date())` を実行。
   - 夜間ウィンドウに「入った」境界で `enableNightMode()`、ウィンドウから「出た」境界で `disableNightMode()` を**1回だけ**発火（`scheduledNightOn` フラグで境界検出）。
   - 月曜（`getDay() === 1`）は基本ルールの境界を発火せず状態を据え置く。日曜19:00の ON は月曜中維持され、火曜11:00に初めて OFF になる。日時指定区間の開始/終了がある場合はこの限りではない。
   - 起動時にすでに夜間ウィンドウ内（または月曜）なら即 `enableNightMode()`。日時指定区間内でも即 ON、区間終了後は OFF のまま。
-- **起動/停止**: `startNightModeSchedule()` / `stopNightModeSchedule()`（後者で `clearInterval`）。`app.ts` の起動時に `startNightModeSchedule()` を呼ぶ。
+- **起動/停止**: `startNightModeSchedule(overrides)` / `stopNightModeSchedule()`（後者で `clearInterval`）。`app.ts` の起動時に設定を読み込んで `startNightModeSchedule()` を呼ぶ。読み込み失敗は警告／エラーを出し、`GET /api/nightmode` の `overrides` で確認できる。
 - **詳細**: [nightMode.md](./nightMode.md)
 
 ---

@@ -15,6 +15,20 @@ export type NightModeOverride = {
   end: number;
 };
 
+// config の読み込み結果。GET /api/nightmode で公開する。
+export type NightModeOverridesStatus = {
+  path: string | null;
+  loaded: number;
+  skipped: number;
+  error: string | null;
+};
+
+type NightModeOverridesParseResult = {
+  overrides: NightModeOverride[];
+  skipped: number;
+  error: string | null;
+};
+
 // ナイトモードの ON ウィンドウ: 19:00 以降、または 11:00 より前（深夜をまたぐ）。
 export const isNightWindow = (now: Date): boolean => {
   const minutes = now.getHours() * 60 + now.getMinutes();
@@ -107,6 +121,13 @@ let scheduleTimer: NodeJS.Timeout | null = null;
 let scheduledNightOn = false;
 // startNightModeSchedule() で読み込んだ日時指定区間。
 let scheduleOverrides: NightModeOverride[] = [];
+// loadNightModeOverrides() の直近の結果。
+let overridesStatus: NightModeOverridesStatus = {
+  path: null,
+  loaded: 0,
+  skipped: 0,
+  error: null,
+};
 
 // 1 tick 分の判定。境界でだけ enable/disable を発火する。
 // 月曜は日時指定区間の開始/終了がない限り状態を据え置く。
@@ -136,34 +157,79 @@ export const tickNightModeSchedule = (
   }
 };
 
-// config/nightModeOverrides.json を読み込む。壊れた項目は警告して読み飛ばす。
+// config/nightModeOverrides.json を読み込む。
+// 失敗や不正な項目は警告を出し、結果を overridesStatus に残す（GET /api/nightmode で確認できる）。
 export const loadNightModeOverrides = (
   configPath: string
 ): NightModeOverride[] => {
   try {
     if (!fs.existsSync(configPath)) {
-      console.log("[nightModeSchedule] overrides file not found:", configPath);
+      overridesStatus = {
+        path: configPath,
+        loaded: 0,
+        skipped: 0,
+        error: "overrides file not found",
+      };
+      console.warn(
+        "[nightModeSchedule] overrides file not found:",
+        configPath
+      );
       return [];
     }
     const raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    const overrides = parseNightModeOverrides(raw);
-    console.log(
-      "[nightModeSchedule] loaded overrides:",
-      overrides.length,
-      overrides.map(
-        (o) =>
-          `${new Date(o.start).toISOString()} - ${new Date(o.end).toISOString()}`
-      )
-    );
-    return overrides;
+    const parsed = parseNightModeOverridesDetailed(raw);
+    overridesStatus = {
+      path: configPath,
+      loaded: parsed.overrides.length,
+      skipped: parsed.skipped,
+      error: parsed.error,
+    };
+    if (parsed.error !== null) {
+      console.error(
+        "[nightModeSchedule] invalid overrides file:",
+        configPath,
+        parsed.error
+      );
+    } else {
+      console.log(
+        "[nightModeSchedule] loaded overrides:",
+        parsed.overrides.length,
+        parsed.skipped > 0 ? `(skipped ${parsed.skipped})` : "",
+        parsed.overrides.map(
+          (o) =>
+            `${new Date(o.start).toISOString()} - ${new Date(o.end).toISOString()}`
+        )
+      );
+    }
+    return parsed.overrides;
   } catch (error) {
-    console.log("[nightModeSchedule] failed to load overrides:", error);
+    overridesStatus = {
+      path: configPath,
+      loaded: 0,
+      skipped: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    console.error(
+      "[nightModeSchedule] failed to load overrides:",
+      configPath,
+      error
+    );
     return [];
   }
 };
 
+// 直近の loadNightModeOverrides() の結果。
+export const getNightModeOverridesStatus = (): NightModeOverridesStatus => ({
+  ...overridesStatus,
+});
+
 // { "overrides": [{ "start": ISO8601, "end": ISO8601 }] } を検証して数値区間へ変換する。
-export const parseNightModeOverrides = (raw: unknown): NightModeOverride[] => {
+export const parseNightModeOverrides = (raw: unknown): NightModeOverride[] =>
+  parseNightModeOverridesDetailed(raw).overrides;
+
+const parseNightModeOverridesDetailed = (
+  raw: unknown
+): NightModeOverridesParseResult => {
   const entries = Array.isArray(raw)
     ? raw
     : raw &&
@@ -173,13 +239,13 @@ export const parseNightModeOverrides = (raw: unknown): NightModeOverride[] => {
     : null;
 
   if (entries === null) {
-    console.log(
-      "[nightModeSchedule] overrides must be an array or { overrides: [...] }"
-    );
-    return [];
+    const error = "overrides must be an array or { overrides: [...] }";
+    console.warn(`[nightModeSchedule] ${error}`);
+    return { overrides: [], skipped: 0, error };
   }
 
-  const result: NightModeOverride[] = [];
+  const overrides: NightModeOverride[] = [];
+  let skipped = 0;
   entries.forEach((entry, index) => {
     const e = entry as { start?: unknown; end?: unknown } | null;
     const startRaw = e?.start;
@@ -187,16 +253,17 @@ export const parseNightModeOverrides = (raw: unknown): NightModeOverride[] => {
     const start = typeof startRaw === "string" ? Date.parse(startRaw) : NaN;
     const end = typeof endRaw === "string" ? Date.parse(endRaw) : NaN;
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      console.log(
+      skipped++;
+      console.warn(
         `[nightModeSchedule] skip invalid override #${index}:`,
         entry
       );
       return;
     }
-    result.push({ start, end });
+    overrides.push({ start, end });
   });
-  result.sort((a, b) => a.start - b.start);
-  return result;
+  overrides.sort((a, b) => a.start - b.start);
+  return { overrides, skipped, error: null };
 };
 
 export const startNightModeSchedule = (

@@ -35,6 +35,7 @@ pnpm workspace（`packages/*`）です。
 | `REDIS_URL` | `redis://localhost:6379` | Redis 接続先（state 永続化・streamBuffer）。 |
 | `LOCAL_SERVER_PORT` | `8888` | HTTPS / WebSocket の待受ポート。 |
 | `SCENARIO` | 未設定 | 現状は未使用。`app.ts` が `"true"` かどうかを読み取るが、その値はどこからも参照されない。 |
+| `NIGHT_MODE_OVERRIDES_PATH` | `<repo>/config/nightModeOverrides.json` | ナイトモードの日時指定区間 JSON。相対パスはリポジトリ直下基準。 |
 | `DB_HOST` | 未設定 | Postgres 系外部 API（`http://<DB_HOST>:3030/...`）のホスト。 |
 | `MONGO_URL` | `mongodb://localhost:27017` | MongoDB 接続先。 |
 | `MONGO_DB` | `itsuki` | MongoDB データベース名。 |
@@ -280,6 +281,7 @@ pnpm install
 | GET | `/:name` | 任意パスを `index.html` にフォールバック。 |
 | POST | `/api/scenario` | `scenarioItsuki` を起動（実行中なら停止して再起動）。 |
 | POST | `/api/nightmode` | ナイトモードを ON/OFF（`body.value` が `true` で ON、`false` で OFF）。 |
+| GET | `/api/nightmode` | ナイトモードの現在状態と、日時指定区間の読み込み結果（`overrides`）を返す。 |
 | POST | `/api/clear-buffer` | Redis の streamBuffer をクリア（`body.stream` 省略時は `CHAT/EMPTY/KICK/SNARE/HAT` 以外）。 |
 | POST | `/api/parameter/reset` | パラメータを初期化（`body.targets` 省略時は全パラメータ。対象は `PORTAMENT/SAMPLERATE/GLITCH/GRID/QUANTIZE/RANDOM/VOICE/FILTER/GAIN/FADE/BPM/CLICKFREQ`。`VOICE` は `voiceLang` も `en-US` に戻す）。 |
 | POST | `/api/face-mask` | Redis `chats` の最新エントリの `video`（JPEG Data URL）をSwiftで白抜きし、JSONのBase64 JPEGで返す。リクエスト本文に画像は含めない。`REMOVE_FACE_ENABLED=true` / `REMOVE_FACE_BIN` / `REMOVE_FACE_TOKEN` が必要で、`Authorization: Bearer <token>` を要求する。 |
@@ -297,7 +299,7 @@ pnpm install
 ## 自動化・シナリオ
 
 - `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`replay` はコマンドログの再生、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT / GLITCH.PLAYBACK 有効化（このシナリオが有効化したストリームだけ停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT / GLITCH.PLAYBACK 解除。検出ループごとの成功／失敗通知を受け取り、アクティブ端末の2回連続失敗（または通知途絶）から5秒後に全停止する。停止待ち中に別端末が検出した場合は、その端末で初回処理をやり直して停止をキャンセルする（交代）。
-- `src/nightMode/`: 19:00〜翌11:00（月曜を除く）に自動でナイトモードを ON/OFF。`config/nightModeOverrides.json` で日時指定の追加 ON 区間を設定でき、区間終了時は強制 OFF になる。顔認識は既定 ON だが、ナイトモード中は強制 OFF（`FACEDETECT` でも ON 不可）にし、シナリオを停止する（タイムラプスは常時記録しない）。全端末を暗転・消音する。`POST /api/nightmode` と `NIGHTMODE` / `MORNINGMODE` コマンドでも手動切替できる。詳細は [nightMode.md](./document/nightMode.md)。
+- `src/nightMode/`: 19:00〜翌11:00（月曜を除く）に自動でナイトモードを ON/OFF。`config/nightModeOverrides.json`（`NIGHT_MODE_OVERRIDES_PATH` で変更可）で日時指定の追加 ON 区間を設定でき、区間終了時は強制 OFF になる。読み込み結果は `GET /api/nightmode` で確認できる。顔認識は既定 ON だが、ナイトモード中は強制 OFF（`FACEDETECT` でも ON 不可）にし、シナリオを停止する（タイムラプスは常時記録しない）。全端末を暗転・消音する。`POST /api/nightmode` と `NIGHTMODE` / `MORNINGMODE` コマンドでも手動切替できる。詳細は [nightMode.md](./document/nightMode.md)。
 - `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` も既定で answerer の承諾が必要で、`WEBRTC_FACE_DETECT_AUTO_ANSWER=true` のときだけ自動応答する。`WEBRTC` コマンドは常に answerer の承諾後に通話を開始する。承諾 UI 非対応の旧クライアントは answerer に選ばない。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の5秒後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
 - `src/schedule/`: `HH:MM(:SS)` 指定やログ JSON からの予約実行。
 - `src/rotate/`: M5Stack の relay HTTP API（rotation / vibration）制御。

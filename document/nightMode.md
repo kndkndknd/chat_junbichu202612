@@ -41,7 +41,8 @@
 
 ### 日時指定の追加 ON 区間
 
-`config/nightModeOverrides.json` の `overrides` に ON 区間を列挙すると、基本ルールに
+`config/nightModeOverrides.json`（`NIGHT_MODE_OVERRIDES_PATH` で変更可。相対パスは
+リポジトリ直下基準）の `overrides` に ON 区間を列挙すると、基本ルールに
 加えてその区間を ON にする。区間内は通常ウィンドウ外でも ON、区間の終了時刻では
 基本ルールが ON を維持していても強制 OFF になる（終了後は次の通常 ON 開始まで OFF）。
 設定変更はサーバ再起動で反映する。
@@ -63,6 +64,10 @@
 
 - 区間は `start <= now < end`。`start` / `end` は ISO 8601（`+09:00` 推奨）。
 - 重複する区間も指定できる。不正な項目は警告を出して読み飛ばす。
+- ファイルがない場合は警告を出し、区間なしで動作する。
+- JSON が壊れている、ルート形状が不正、項目が不正な場合は警告／エラーを出し、
+  読み込めた項目だけで動作する。読み込み結果は `GET /api/nightmode` の
+  `overrides`（`path` / `loaded` / `skipped` / `error`）で確認できる。
 - 上記設定では、12/14 19:00〜12/16 11:00（12/15 終日を含む）と
   12/20 18:00〜12/21 11:00 が ON になる。12/21 11:00 の終了は月曜終日の
   基本ルールより優先される。
@@ -81,6 +86,29 @@ Content-Type: application/json
 - `value: true` で ON、`false` で OFF。
 - レスポンス: `{ "success": true, "nightmode": <boolean> }`
 - `value` が boolean でない場合は 400。
+
+### 状態確認
+
+```http
+GET /api/nightmode
+```
+
+```json
+{
+  "success": true,
+  "nightmode": false,
+  "overrides": {
+    "path": "/path/to/config/nightModeOverrides.json",
+    "loaded": 2,
+    "skipped": 0,
+    "error": null
+  }
+}
+```
+
+- `overrides` は直近の `loadNightModeOverrides()` の結果。
+- `error` はファイル不在、JSON 破損、ルート形状不正のときにメッセージが入る。
+  不正な項目は `skipped` に件数が入り、読み込めた項目だけで動作する。
 
 ## コマンド
 
@@ -111,10 +139,10 @@ server → client:
 | --- | --- |
 | `packages/backend/src/nightMode/nightMode.ts` | ON/OFF、顔認識の保存・復元、新規接続端末への適用 |
 | `packages/backend/src/nightMode/nightModeSchedule.ts` | 19:00〜11:00 の自動スケジューラと日時指定区間 |
-| `config/nightModeOverrides.json` | 日時指定の追加 ON 区間 |
+| `config/nightModeOverrides.json` | 日時指定の追加 ON 区間（`NIGHT_MODE_OVERRIDES_PATH` で変更可） |
 | `packages/backend/src/socket/ioEmit.ts` | `blackModeEmit` / `masterMuteEmit` |
 | `packages/backend/src/socket/wsServer.ts` | 接続時の `applyNightModeToClient()` |
-| `packages/backend/src/app.ts` | `POST /api/nightmode` と起動時のスケジューラ開始 |
+| `packages/backend/src/app.ts` | `GET` / `POST /api/nightmode` と起動時のスケジューラ開始 |
 | `packages/frontend/src/nightAudio.ts` | `nightModeGain` の制御と ON/OFF リスナー |
 | `packages/frontend/src/blackMode.ts` | 全画面黒オーバーレイ |
 | `packages/frontend/src/socket.ts` | サーバイベントの受信 |
