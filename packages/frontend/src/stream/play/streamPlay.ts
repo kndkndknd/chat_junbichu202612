@@ -5,6 +5,7 @@ import { flagState } from "../../state";
 import { SocketFacade } from "../../socket/SocketFacade";
 import { filterStateType } from "../../../../../types";
 import { streamReq } from "../streamReq";
+import { isWebRtcCallActive } from "../../webRTC/callClient";
 
 let debugCount = 0;
 
@@ -44,9 +45,11 @@ export const streamPlay = async (
   if (stream.video) {
     showImage(stream.video);
     if (type === "STREAM" && eraseAfterPlayback) {
+      // WebRTC 通話中は消去を100ms後に短縮する。
+      const eraseDelay = isWebRtcCallActive() ? 100 : 300;
       setTimeout(() => {
         erasePrint();
-      }, 300);
+      }, eraseDelay);
     }
   } else if (stream.source !== undefined) {
     textPrint(stream.source.toLowerCase());
