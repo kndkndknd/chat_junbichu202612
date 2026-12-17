@@ -91,11 +91,11 @@ describe("faceApi detectLoop", () => {
     vi.useRealTimers();
   });
 
-  const frontalFace = () => {
+  const frontalFace = (noseY = 60) => {
     const positions = Array.from({ length: 68 }, () => ({ x: 60, y: 60 }));
     positions[0] = { x: 10, y: 60 };
     positions[16] = { x: 110, y: 60 };
-    positions[30] = { x: 60, y: 60 };
+    positions[30] = { x: 60, y: noseY };
     return {
       detection: {
         box: { x: 10, y: 10, width: 100, height: 100 },
@@ -152,6 +152,27 @@ describe("faceApi detectLoop", () => {
     expect(mocks.emit).toHaveBeenLastCalledWith("faceDetectFromClient", {
       detected: false,
     });
+  });
+
+  it("見下ろし・見上げの縦の傾きがあっても成功として扱う", async () => {
+    // 鼻先の y だけを動かし、左右の向きは正面のままにする。
+    mockDetections([frontalFace(10)]);
+
+    await initFaceDetection();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(mocks.emit).toHaveBeenLastCalledWith(
+      "faceDetectFromClient",
+      expect.objectContaining({ detected: true }),
+    );
+
+    // 見上げから見下ろしへ変えても、横を向いていなければ継続する。
+    mockDetections([frontalFace(110)]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(mocks.emit).toHaveBeenLastCalledWith(
+      "faceDetectFromClient",
+      expect.objectContaining({ detected: true }),
+    );
   });
 
   it("1回だけ顔を見失っても、戻った次の周期で成功として継続する", async () => {

@@ -6,6 +6,7 @@ import {
   selectExpression,
   type FaceExpression,
 } from "./faceSelection";
+import { isFrontalYaw } from "./frontal";
 import {
   normalizeFaceRotation,
   rotatedDimensions,
@@ -13,7 +14,8 @@ import {
 } from "./rotation";
 
 const MODEL_URL = "/models";
-// 顔の向きの許容範囲。鼻先が顔の中心からこの割合以内なら「正面に近い」とみなす（正面±40%）。
+// 左右の向きの許容範囲。鼻先が顔の中心から水平方向にこの割合以内なら
+// 「正面に近い」とみなす（正面±40%）。縦の傾き（見下ろし・見上げ）は判定しない。
 const FRONTAL_RATIO = 0.4;
 
 // 正面判定がこの時間（ms）以上継続したら「正面に入った」と確定する。
@@ -404,19 +406,12 @@ async function detectOnce(
       const { x, width, height } = primary.detection.box;
       box = { x, width, height };
 
-      // 68点ランドマークから顔の向きを推定する。
-      // 左右の顎輪郭の中点（顔の中心）に対する鼻先の水平オフセットを、
-      // 顔の半幅で正規化した値で正面度を測る（中央=0、真横=±1）。
+      // 68点ランドマークから左右の向き（yaw）だけを判定する。
+      // 鼻先の y は使わないため、見下ろし・見上げ（縦の傾き）は
+      // 左右が正面なら認識成立する。
       const positions = primary.landmarks.positions;
-      const leftJaw = positions[0];
-      const rightJaw = positions[16];
-      const noseTip = positions[30];
-      const faceCenterX = (leftJaw.x + rightJaw.x) / 2;
-      const halfFaceWidth = (rightJaw.x - leftJaw.x) / 2;
-      const frontalOffset =
-        halfFaceWidth > 0 ? (noseTip.x - faceCenterX) / halfFaceWidth : 1;
 
-      if (Math.abs(frontalOffset) <= FRONTAL_RATIO) {
+      if (isFrontalYaw(positions, FRONTAL_RATIO)) {
         frontalMisses = 0;
         if (!wasFrontal) {
           if (frontalSince === null) {
