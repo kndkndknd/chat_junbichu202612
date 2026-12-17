@@ -61,7 +61,6 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
     clientState.client[id] = {
       ipAddress,
       deviceId: data.deviceId ?? existing?.deviceId,
-      supportsCallConsent: false,
       stream: false,
       urlPathName: data.urlPathName,
       projection: false,
@@ -124,7 +123,6 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
     clientState.client[id] = {
       ipAddress,
       deviceId,
-      supportsCallConsent: data.supportsCallConsent === true,
       stream: true,
       urlPathName: data.urlPathName,
       projection: false,
@@ -219,7 +217,6 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         clientState.client[sockId] = {
           ipAddress,
           deviceId: data.deviceId,
-          supportsCallConsent: data.supportsCallConsent === true,
           stream: true,
           urlPathName: data.urlPathName,
           projection: true,
@@ -249,7 +246,6 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
         clientState.client[sockId] = {
           ipAddress,
           deviceId: data.deviceId,
-          supportsCallConsent: data.supportsCallConsent === true,
           stream: true,
           urlPathName: data.urlPathName,
           projection: false,
@@ -336,7 +332,6 @@ export const connectFromClient = (data, id: string, ipAddress: string) => {
       ...existing,
       ipAddress,
       deviceId,
-      supportsCallConsent: data.supportsCallConsent === true,
       stream: false,
       urlPathName: data.urlPathName,
       projection: false,

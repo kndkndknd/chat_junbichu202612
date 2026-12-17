@@ -397,22 +397,6 @@ describe("connectFromClient", () => {
     expect(clientState.streamClient).toEqual(["idRepeatClient"]);
   });
 
-  test("supportsCallConsent を client に保存する", () => {
-    connectFromClient(
-      {
-        urlPathName: "/1",
-        isMobile: false,
-        width: 100,
-        height: 200,
-        supportsCallConsent: true,
-      },
-      "idConsent",
-      "10.0.0.1",
-    );
-
-    expect((clientState.client as any).idConsent.supportsCallConsent).toBe(true);
-  });
-
   test("deviceId を client に保存する", () => {
     connectFromClient(
       {

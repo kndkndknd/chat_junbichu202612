@@ -92,10 +92,6 @@ export const execWebRtcCommand = (
         stringEmit("WEBRTC: target has no stream", true, id);
         return;
       }
-      if (target.supportsCallConsent !== true) {
-        stringEmit("WEBRTC: target does not support consent", true, id);
-        return;
-      }
       targetId = foundId;
     }
   }

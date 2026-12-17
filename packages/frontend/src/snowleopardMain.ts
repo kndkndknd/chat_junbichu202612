@@ -22,7 +22,6 @@ socketState.socket.on("connected", (data) => {
       height: window.innerHeight,
       isMobile: flagState.isMobile,
       deviceId: getDeviceId(),
-      supportsCallConsent: true,
     });
   }
 });

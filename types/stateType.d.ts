@@ -107,9 +107,6 @@ export type clientStateType = {
       urlPathName: string;
       // FACEDETECT の保存キーに使う端末識別子。未対応クライアントでは未設定。
       deviceId?: string;
-      // 通話の answerer 承諾 UI に対応している端末。未対応クライアントは
-      // faceDetect 由来の通話先に選ばない（承諾 bypass を防ぐ）。
-      supportsCallConsent?: boolean;
       projection: boolean;
       stream: boolean;
       mobile: boolean;

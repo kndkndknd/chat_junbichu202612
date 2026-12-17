@@ -30,10 +30,11 @@ export type webRtcCallStartType = {
   callId: string;
   peerId: string;
   role: webRtcRoleType;
-  // "command" は answerer の承諾が必要。
-  // "faceDetect" は既定で承諾が必要で、サーバ設定で autoAnswer=true の場合だけ
-  // 自動応答する。旧サーバで未指定の場合は承諾 UI を出す（安全側）。
+  // 発生元。faceDetect は検出停止で終了し、command は明示終了まで維持する。
+  // どちらも answerer は自動応答する。
   origin: webRtcCallOriginType;
+  // 旧フロントエンドとの互換用。旧クライアントは true のときだけ自動応答する。
+  // 新しいクライアントはこのフィールドを参照しない。
   autoAnswer?: boolean;
 };
 

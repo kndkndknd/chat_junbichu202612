@@ -67,7 +67,6 @@ pnpm workspace（`packages/*`）です。
 | `FACE_DETECT_RESUME_GRACE_MS` | `7000` | ルール有効時に停止判定から再開を許す猶予（ms）。`STOP_DELAY_MS` との大きい方を使う。 |
 | `FACE_DETECT_MAX_SESSION_MS` | `90000` | 1セッションの最大時間（ms）。最初の検出から数える。 |
 | `FACE_DETECT_COOLDOWN_MS` | `30000` | 最大時間で停止した後に検出を無視する時間（ms）。 |
-| `WEBRTC_FACE_DETECT_AUTO_ANSWER` | `false` | `true` のときだけ顔認識由来の通話を自動応答。既定は承諾UI必須。 |
 
 `FACE_MASK_MIN_CONFIDENCE` / `FACE_MASK_MAX_FACES` / `FACE_MASK_SIDECAR_TOKEN` は sidecar コンテナにも渡す必要があります。Docker Compose は `docker/.env` を読むため、リポジトリ直下の `.env` とは別に設定してください。`FACE_MASK_SIDECAR_TOKEN` は backend と sidecar の両方に同じ値を設定します。
 
@@ -209,7 +208,7 @@ pnpm install
 | `SELF` | その端末のみで発音する self フラグをトグル。 |
 | `FACEDETECT` | 入力端末の顔認識をトグル。既定は ON。ナイトモード中は OFF 固定で ON にできない。 |
 | `90DEG` / `270DEG` / `0DEG` | 入力端末の検出用フレームを時計回りに 90 / 270 度回転するモード。ワイヤーフレームも生カメラの向きに戻して描画する。同じ角度の再入力または `0DEG` で解除。設定は端末ごとに保存される。 |
-| `WEBRTC` | 入力端末ともう1台の間で WebRTC 通話を開始。もう一度入力すると終了。`<index> WEBRTC` で指定番号の端末と通話（自分の番号ならランダム）。コマンド由来の通話は相手端末の承諾が必要。15秒以内に answer が返らない場合は `timeout` で終了する。通話の受信音量は `GAIN WEBRTC` で調整する。 |
+| `WEBRTC` | 入力端末ともう1台の間で WebRTC 通話を開始。もう一度入力すると終了。`<index> WEBRTC` で指定番号の端末と通話（自分の番号ならランダム）。相手端末は自動応答する。15秒以内に answer が返らない場合は `timeout` で終了する。通話の受信音量は `GAIN WEBRTC` で調整する。 |
 | `MUTE` / `UNMUTE` | 全端末の音声出力をミュート / 解除。`MUTE ON` / `MUTE OFF` も可。 |
 | `NIGHTMODE` / `MORNINGMODE` | 全端末のナイトモードを開始 / 解除。詳細は [nightMode.md](./document/nightMode.md)。 |
 | `NO` / `NUMBER` | 各クライアントの index 番号を表示。 |
@@ -308,7 +307,7 @@ pnpm install
 
 - `src/scenario/`: JSON シナリオ（相対／絶対時刻）をタイマーで `receiveEnter` に流して実行。`scenarioItsuki` は25分周期で定期実行、`faceDetectScenario` は顔検知時の録画要求、`neutral` / `surprised` と `sad` / `angry` / `fearful` / `disgusted` 時の CHAT + PLAYBACK 開始、`surprised` 時の CHAT / PLAYBACK randomrate の停止までの有効化、`happy` 時の WebRTC 通話と CHAT の同時開始、負の4表情の GLITCH.CHAT / GLITCH.PLAYBACK 有効化（このシナリオが有効化したストリームだけ停止時に解除）、`neutral` / `surprised` / `happy` 時の GLITCH.CHAT / GLITCH.PLAYBACK 解除。検出ループごとの成功／失敗通知を受け取り、アクティブ端末の2回連続失敗（または通知途絶）から猶予後に全停止する。停止待ち中に別端末が検出した場合は、その端末で初回処理をやり直して停止をキャンセルする（交代）。`FACE_DETECT_SESSION_LIMIT_ENABLED=true` では、猶予内の同一端末の再開を許容し、開始から最大90秒（既定）で強制停止、その後30秒（既定）は検出結果を無視する。
 - `src/nightMode/`: 基本は 19:00〜翌11:00 に自動でナイトモードを ON/OFF。月曜は境界判定を保留し、日曜19:00の ON を月曜終日維持する（火曜11:00に OFF）。`config/nightModeOverrides.json`（`NIGHT_MODE_OVERRIDES_PATH` で変更可）で日時指定の追加 ON 区間を設定でき、区間終了時は強制 OFF になる。読み込み結果は `GET /api/nightmode` で確認できる。顔認識は既定 ON だが、ナイトモード中は強制 OFF（`FACEDETECT` でも ON 不可）にし、シナリオを停止する（タイムラプスは常時記録しない）。全端末を暗転・消音する。`POST /api/nightmode` と `NIGHTMODE` / `MORNINGMODE` コマンドでも手動切替できる。詳細は [nightMode.md](./document/nightMode.md)。
-- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream / projection を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。`happy` も既定で answerer の承諾が必要で、`WEBRTC_FACE_DETECT_AUTO_ANSWER=true` のときだけ自動応答する。`WEBRTC` コマンドは常に answerer の承諾後に通話を開始する。承諾 UI 非対応の旧クライアントは answerer に選ばない。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の猶予後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
+- `happy` 表情、または `WEBRTC` コマンドで、開始端末と SnowLeopard / noStream / projection を除くランダムな1台が WebRTC 通話（双方向の音声+映像、P2P、TURN/STUN なし）を行う。answerer は承諾 UI を出さず自動応答する。`<index> WEBRTC` では指定 index の端末と通話し、自分の index を指定した場合はランダムな相手になる。`happy` では WebRTC 通話と同時に CHAT も開始する。顔認識由来はアクティブ端末の検出停止の猶予後、または停止待ち中の別端末への交代時に終了する（交代先が `happy` なら新しい通話を開始）。コマンド由来は再入力・`STOP`・切断時に終了する。answer が15秒以内に届かない場合は `timeout`、WebSocket の heartbeat で切断を検知した場合は `peer-disconnected` で終了する。詳細は [webRtcCall.md](./document/webRtcCall.md)。
 - `src/schedule/`: `HH:MM(:SS)` 指定やログ JSON からの予約実行。
 - `src/rotate/`: M5Stack の relay HTTP API（rotation / vibration）制御。
 - `src/arduinoAccess/`: Arduino の HTTP API（test / relay / cramp / oneshot）制御。

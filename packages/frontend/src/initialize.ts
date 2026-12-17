@@ -129,7 +129,6 @@ export const initialize = async (
       height: window.innerHeight,
       isMobile: sensorState.isMobile,
       deviceId: getDeviceId(),
-      supportsCallConsent: true,
     });
 
     if (sensorState.isMobile || flagState.counterbalanceFlag) {

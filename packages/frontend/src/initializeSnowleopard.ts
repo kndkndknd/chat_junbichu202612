@@ -85,7 +85,6 @@ export const initializeSnowleopard = async (
     height: window.innerHeight,
     isMobile: sensorState.isMobile,
     deviceId: getDeviceId(),
-    supportsCallConsent: true,
   });
 
   if (sensorState.isMobile) {

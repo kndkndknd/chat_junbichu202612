@@ -442,13 +442,11 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     mocks.startWebRtcCall.mockReturnValue({
       callId: "call-1",
@@ -472,13 +470,11 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     mocks.startWebRtcCall.mockReturnValue({
       callId: "call-1",
@@ -502,7 +498,6 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
 
     execWebRtcCommand("c1", 9);
@@ -520,7 +515,6 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     clientState.client.snow = {
       index: 2,
@@ -531,7 +525,6 @@ describe("execEnter", () => {
       index: 3,
       stream: false,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
 
     execWebRtcCommand("c1", 2);
@@ -555,13 +548,11 @@ describe("execEnter", () => {
       index: 1,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     clientState.client.c2 = {
       index: 2,
       stream: true,
       snowLeopard: false,
-      supportsCallConsent: true,
     } as any;
     mocks.getActiveWebRtcCall.mockReturnValue({
       callId: "call-1",

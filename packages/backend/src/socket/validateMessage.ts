@@ -45,8 +45,6 @@ export type ConnectData = {
   isMobile?: boolean;
   // FACEDETECT の保存キーに使う端末識別子。未対応クライアントでは未指定。
   deviceId?: string;
-  // 通話の answerer 承諾 UI 対応。未対応の旧クライアントでは未指定。
-  supportsCallConsent?: boolean;
 };
 
 export const isConnectData = (value: unknown): value is ConnectData =>
@@ -59,9 +57,7 @@ export const isConnectData = (value: unknown): value is ConnectData =>
   (value.deviceId === undefined ||
     (typeof value.deviceId === "string" &&
       value.deviceId.length > 0 &&
-      value.deviceId.length <= MAX_DEVICE_ID_LENGTH)) &&
-  (value.supportsCallConsent === undefined ||
-    typeof value.supportsCallConsent === "boolean");
+      value.deviceId.length <= MAX_DEVICE_ID_LENGTH));
 
 export type ChatData = {
   source: string;

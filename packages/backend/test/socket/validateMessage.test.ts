@@ -42,12 +42,6 @@ describe("validateMessage", () => {
     );
     expect(isConnectData({ urlPathName: "/1", deviceId: "" })).toBe(false);
     expect(isConnectData({ urlPathName: "/1", deviceId: 1 })).toBe(false);
-    expect(
-      isConnectData({ urlPathName: "/1", supportsCallConsent: true }),
-    ).toBe(true);
-    expect(
-      isConnectData({ urlPathName: "/1", supportsCallConsent: "true" }),
-    ).toBe(false);
   });
 
   test("chatFromClient の audio / source を検証する", () => {
